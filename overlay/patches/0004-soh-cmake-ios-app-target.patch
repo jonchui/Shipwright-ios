@@ -121,7 +121,7 @@ soh/assets/yml into $<TARGET_FILE_DIR:soh>/assets lands in the flat iOS
  
  if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
  use_props(${PROJECT_NAME} "${CMAKE_CONFIGURATION_TYPES}" "${DEFAULT_CXX_PROPS}")
-@@ -251,6 +329,98 @@
+@@ -251,6 +329,104 @@
      set_target_properties(${PROJECT_NAME} PROPERTIES
          XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES
          OUTPUT_NAME "soh-macos"
@@ -187,7 +187,13 @@ soh/assets/yml into $<TARGET_FILE_DIR:soh>/assets lands in the flat iOS
 +			<key>ProfileName</key>
 +			<string>SpatialGamepad</string>
 +		</dict>
++		<dict>
++			<key>ProfileName</key>
++			<string>ExtendedGamepad</string>
++		</dict>
 +	</array>
++	<key>GCSupportsControllerUserInteraction</key>
++	<true/>
 +	<key>NSAccessoryTrackingUsageDescription</key>
 +	<string>Ship of Harkinian uses your PSVR2 Sense controllers as Link's hands, so you can swing your sword and raise your shield by moving your arms.</string>")
 +    endif()
@@ -220,7 +226,7 @@ soh/assets/yml into $<TARGET_FILE_DIR:soh>/assets lands in the flat iOS
      )
  elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
      set_target_properties(${PROJECT_NAME} PROPERTIES
-@@ -482,19 +652,22 @@
+@@ -482,19 +658,22 @@
  endif()
  
  if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
@@ -255,7 +261,7 @@ soh/assets/yml into $<TARGET_FILE_DIR:soh>/assets lands in the flat iOS
              $<$<COMPILE_LANGUAGE:C>:
                  -Werror-implicit-function-declaration
                  -Wno-incompatible-pointer-types
-@@ -505,7 +678,6 @@
+@@ -505,7 +684,6 @@
                  -Wno-c++11-narrowing
                  -Wno-deprecated-enum-enum-conversion
              >
@@ -263,7 +269,7 @@ soh/assets/yml into $<TARGET_FILE_DIR:soh>/assets lands in the flat iOS
          )
  
          target_link_options(${PROJECT_NAME} PRIVATE
-@@ -685,6 +857,68 @@
+@@ -685,6 +863,68 @@
      target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE
          ${DEVKITPRO}/portlibs/wiiu/include/
      )

@@ -10,6 +10,7 @@
 import SwiftUI
 import CompositorServices
 import AVFAudio
+import GameController
 
 final class SohAppModel: ObservableObject {
     static let shared = SohAppModel()
@@ -1026,6 +1027,8 @@ struct SohVisionApp: App {
     var body: some Scene {
         WindowGroup {
             SohRootView()
+                // Without this visionOS keeps the pad for window navigation and the game never sees it.
+                .handlesGameControllerEvents(matching: .gamepad)
         }
         ImmersiveSpace(id: "Soh3D") {
             CompositorLayer(configuration: SohCompositorConfiguration()) { layerRenderer in

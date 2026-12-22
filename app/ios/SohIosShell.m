@@ -4207,6 +4207,21 @@ UIView* SohIos_FindMetalViewIn(UIView* v) {
     }
     return nil;
 }
+#if TARGET_OS_VISION
+// Sends gamepad input to the game instead of turning it into pinches. SDL's own
+// UIWindow lies over the SwiftUI one, so SohRootView's modifier does not reach it.
+static void SohIos_DeliverGamepadEvents(UIWindow* window) {
+    for (id<UIInteraction> interaction in window.interactions) {
+        if ([interaction isKindOfClass:GCEventInteraction.class]) {
+            return;
+        }
+    }
+    GCEventInteraction* gamepadEvents = [[GCEventInteraction alloc] init];
+    gamepadEvents.handledEventTypes = GCUIEventTypeGamepad;
+    [window addInteraction:gamepadEvents];
+}
+#endif
+
 // Immediately size the game window to its scene and give it the system
 // window treatment (visionOS windows are continuously rounded; a raw
 // UIWindow over the SwiftUI hosting window shows square corners otherwise).
@@ -4216,6 +4231,7 @@ void SohIos_GlueWindowToScene(UIWindow* w, UIWindowScene* scene) {
         return;
     }
 #if TARGET_OS_VISION
+    SohIos_DeliverGamepadEvents(w);
     w.layer.cornerRadius = 46.0;
     w.layer.cornerCurve = kCACornerCurveContinuous;
     w.layer.masksToBounds = YES;
