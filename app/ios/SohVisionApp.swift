@@ -16,6 +16,7 @@ final class SohAppModel: ObservableObject {
     static let shared = SohAppModel()
     @Published var immersive = false
     @Published var showSettings = false
+    @Published var showControls = false
     // R10 verdict 6: bumped to ask the 2D sheet to scroll to the section
     // boundary, which is the one part of that layout a screenshot of the top of
     // the page cannot show. `vr settings 2`.
@@ -902,6 +903,68 @@ private final class SohDioramaPinches {
     }
 }
 
+/// Which gamepad button is which N64 button. The layout itself is in SohDirectPad.h: keep the two in step.
+struct SohControlsGuide: View {
+    private struct Control: Identifiable {
+        let gamepad: String
+        let nintendo: String
+        let use: String
+        var id: String { gamepad }
+    }
+
+    private static let controls = [
+        Control(gamepad: "Left stick", nintendo: "Stick", use: "Move"),
+        Control(gamepad: "Square or Circle", nintendo: "B (green)", use: "Swing the sword, once you have one equipped"),
+        Control(gamepad: "Cross", nintendo: "A (blue)", use: "Talk, open, grab, climb. Roll while running"),
+        Control(gamepad: "L2", nintendo: "Z", use: "Hold to target, or to look straight ahead"),
+        Control(gamepad: "L2 + Square", nintendo: "Z + B", use: "Swing straight down"),
+        Control(gamepad: "L2 + Cross", nintendo: "Z + A", use: "Jump attack, when the blue button says Attack"),
+        Control(gamepad: "R2 or R1", nintendo: "R", use: "Raise the shield, once you have one equipped"),
+        Control(gamepad: "Right stick left, down, right", nintendo: "C buttons (yellow)", use: "Use the item set there"),
+        Control(gamepad: "Right stick up", nintendo: "C up", use: "Look around, or talk to Navi"),
+        Control(gamepad: "L1", nintendo: "L", use: "Show or hide the map"),
+        Control(gamepad: "Options", nintendo: "Start", use: "Pause: map, items, equipment. L2 and R2 change page"),
+    ]
+
+    let close: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("Controls").font(.title3.weight(.semibold))
+                Spacer()
+                Button("Done", action: close)
+                    .font(.title3)
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            Divider()
+            List {
+                Section("PlayStation controller, N64 button, what it does") {
+                    ForEach(Self.controls) { control in
+                        HStack(spacing: 16) {
+                            Text(control.gamepad).fontWeight(.semibold).frame(width: 230, alignment: .leading)
+                            Text(control.nintendo).foregroundStyle(.secondary).frame(width: 170, alignment: .leading)
+                            Text(control.use).frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                Section("Saving and skipping") {
+                    Text("Save: press Options, then Square, choose Yes and press Cross. The game also saves by itself "
+                         + "about every 3 minutes of play.")
+                    Text("Skip talking: hold Square. Most scenes are skipped for you.")
+                }
+                Section("Can't attack?") {
+                    Text("You start without a sword. Find the Kokiri Sword in the forest's training area, then press "
+                         + "Options, go to the equipment page with R2, choose the sword and press Cross.")
+                }
+            }
+        }
+        .frame(minWidth: 860, minHeight: 680)
+    }
+}
+
 struct SohRootView: View {
     @ObservedObject private var model = SohAppModel.shared
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
@@ -945,6 +1008,7 @@ struct SohRootView: View {
                     // live in the gear sheet below; for the full menu, tap
                     // "Exit 3D", change it in 2D (fully touch-interactive), and
                     // tap "3D" again — the transition is seamless.
+                    Button("Controls", systemImage: "gamecontroller.fill") { model.showControls = true }
                     Button {
                         model.showSettings = true
                     } label: {
@@ -970,6 +1034,9 @@ struct SohRootView: View {
             // See the long note above SohSettingsSheet.
             .sheet(isPresented: $model.showSettings) {
                 SohSettingsSheet(model: model)
+            }
+            .sheet(isPresented: $model.showControls) {
+                SohControlsGuide { model.showControls = false }
             }
             .onChange(of: model.immersive) { _, on in
                 NSLog("[Soh3D] Swift: immersive onChange -> \(on)")

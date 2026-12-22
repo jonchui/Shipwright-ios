@@ -1702,6 +1702,28 @@ extern int SohIos_IsPopupOpen(void);
 // pace to the display's refresh (120 on ProMotion) and render at 200%
 // internal resolution. Versioned so later builds can seed more without
 // clobbering user changes; only ever runs when the marker is absent.
+/// Turns on autosave and everything the game's "Skips & Speed-ups" page offers for scenes and text.
+static void SohIos_SeedPlayDefaults(void) {
+    static const char* const settings[] = {
+        "gEnhancements.Autosave",
+        "gEnhancements.SkipText",
+        "gEnhancements.WarpSongSkipAnimation",
+        "gEnhancements.TimeSavers.SkipCutscene.Intro",
+        "gEnhancements.TimeSavers.SkipCutscene.Entrances",
+        "gEnhancements.TimeSavers.SkipCutscene.Story",
+        "gEnhancements.TimeSavers.SkipCutscene.LearnSong",
+        "gEnhancements.TimeSavers.SkipCutscene.BossIntro",
+        "gEnhancements.TimeSavers.SkipCutscene.QuickBossDeaths",
+        "gEnhancements.TimeSavers.SkipCutscene.OnePoint",
+        "gEnhancements.TimeSavers.SkipOwlInteractions",
+        "gEnhancements.TimeSavers.SkipMiscInteractions",
+        "gEnhancements.TimeSavers.DisableTitleCard",
+    };
+    for (size_t index = 0; index < sizeof(settings) / sizeof(settings[0]); index++) {
+        CVarSetInteger(settings[index], 1);
+    }
+}
+
 static void SohIos_SeedDefaultsOnce(void) {
     // MIGRATION (unconditional, runs before any menu draw): gSohIos.MaxFps
     // changed from index semantics (0=60, 1=120) to literal fps values.
@@ -1715,7 +1737,7 @@ static void SohIos_SeedDefaultsOnce(void) {
         }
     }
     int version = CVarGetInteger("gSohIos.DefaultsVersion", 0);
-    if (version >= 4) {
+    if (version >= 5) {
         return;
     }
     if (version < 1) {
@@ -1747,9 +1769,13 @@ static void SohIos_SeedDefaultsOnce(void) {
         CVarSetInteger("gSohIos.VisionLongEdge", 3840);
     }
 #endif
-    CVarSetInteger("gSohIos.DefaultsVersion", 4);
+    // v5: runs before the enhancements register, so it takes effect on this launch.
+    if (version < 5) {
+        SohIos_SeedPlayDefaults();
+    }
+    CVarSetInteger("gSohIos.DefaultsVersion", 5);
     CVarSave();
-    NSLog(@"[SohIosShell] defaults seeded v4 (ZFightingMode=2 no-vanishing-paths)");
+    NSLog(@"[SohIosShell] defaults seeded v5 (autosave, scene skips)");
 }
 
 void SohIos_FlushConfig(const char* why) {
