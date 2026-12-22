@@ -3292,6 +3292,12 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
         NSString* content = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
         return content.length ? [@"ok\n" stringByAppendingString:content] : @"ok (no crash.txt)";
     }
+#if TARGET_OS_SIMULATOR
+    if ([cmd isEqualToString:@"diorama"]) {
+        extern NSString* SohDioramaPreview_HandleCommand(NSArray<NSString*>* arguments);
+        return SohDioramaPreview_HandleCommand([tok subarrayWithRange:NSMakeRange(1, tok.count - 1)]);
+    }
+#endif
 #if TARGET_OS_VISION
     if ([cmd isEqualToString:@"3d"]) {
         // Remote enter/exit for the stereo mode (the ornament button is system
@@ -6503,7 +6509,8 @@ void SohIos_OnWindowCreated(struct SDL_Window* sdlWindow) {
 void SohVR_SenseFlatPump(void) {
 #if TARGET_OS_VISION
     extern volatile int gSohVRRunning;
-    if (gSohVRRunning) {
+    extern volatile int gSohDioramaMode;
+    if (gSohVRRunning && gSohDioramaMode == 0) { // the diorama's loop leaves the controllers to this pump
         // The compositor loop is publishing these words this frame. Nothing to
         // do, and writing them from here would be two producers on one datum.
         gSohVRSenseFlat = 0;
