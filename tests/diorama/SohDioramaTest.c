@@ -1,5 +1,5 @@
 // Table tests for app/ios/SohDiorama.c. Run them with scripts/test-diorama.sh.
-#include "SohDiorama.h"
+#include "SohDioramaPlayer.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -325,7 +325,155 @@ static void TestMeasure(void) {
     Expect(SohDiorama_IsOnBoard(550, 0, 0) && !SohDiorama_IsOnBoard(900, 0, 0), "IsOnBoard", 0);
 }
 
+static void TestViewDirection(void) {
+    const struct {
+        SohVector3 viewer;
+        float heading, pitch;
+        int angle;
+    } rows[] = {
+        { { 0, 1000, 1000 }, 3.1415927f, 0.7853982f, 32767 }, // from +z: looking towards -z
+        { { 0, 0, -1000 }, 0.0f, 0.0f, 0 },
+        { { -1000, 0, 0 }, 1.5707963f, 0.0f, 16384 },
+        { { 1000, 0, 0 }, -1.5707963f, 0.0f, -16384 },
+    };
+    for (int row = 0; row < 4; row++) {
+        SohDioramaFrame frame = { { -100, 0, -100 }, { 100, 50, 100 }, { 0, 0, 0 }, rows[row].viewer, 1 };
+        float heading, pitch, axes[3][3];
+        SohDiorama_ViewDirection(&frame, &heading, &pitch);
+        Expect(Near(cosf(heading - rows[row].heading), 1.0f, 1e-4f), "ViewDirection's heading", row);
+        Expect(Near(pitch, rows[row].pitch, 1e-3f), "ViewDirection's pitch", row);
+        int angle = SohDiorama_BinaryAngle(heading);
+        Expect(Near(cosf((angle - rows[row].angle) * 3.1415927f / 32768.0f), 1.0f, 1e-4f), "BinaryAngle", row);
+
+        gSohDioramaViewValid = 1;
+        gSohDioramaViewHeading = heading;
+        gSohDioramaViewPitch = pitch;
+        Expect(SohDiorama_BillboardAxes(axes), "BillboardAxes", row);
+        float length = sqrtf(rows[row].viewer.x * rows[row].viewer.x + rows[row].viewer.y * rows[row].viewer.y +
+                             rows[row].viewer.z * rows[row].viewer.z);
+        SohVector3 facing = { axes[2][0] * length, axes[2][1] * length, axes[2][2] * length };
+        Expect(NearPoint(facing, rows[row].viewer, 1.0f), "a billboard faces the viewer", row);
+        Expect(axes[1][1] > 0.0f, "a billboard stands upright", row);
+    }
+    gSohDioramaViewValid = 0;
+}
+
+static void TestUpdateBoard(void) {
+    SohDioramaBoard board = { 0 };
+    SohVector3 eyes = { 0, 1.2f, 0 };
+    SohDioramaArea area = { .valid = 0, .scene = 1, .room = 0, .link = { 100, 0, 100 }, .cameraHeading = 0.5f };
+    SohDiorama_UpdateBoard(&board, &area, eyes, 3.0f, 0.01f);
+    Expect(!board.placed, "UpdateBoard waits for an area", 0);
+    area.valid = 1;
+    SohDiorama_UpdateBoard(&board, &area, eyes, 3.0f, 0.01f);
+    Expect(board.placed && Near(board.placement.heading, 2.5f, 1e-5f), "UpdateBoard places the board", 0);
+
+    const struct {
+        int scene, room, measured;
+        float linkX, expectedX;
+        const char* name;
+    } rows[] = {
+        { 1, 0, 1, 2000, 2000, "UpdateBoard jumps when the room is first measured" },
+        { 1, 0, 1, 2100, 2005.4f, "UpdateBoard glides within a room" },
+        { 1, 1, 0, -900, -900, "UpdateBoard jumps to a new room" },
+        { 2, 1, 0, 700, 700, "UpdateBoard jumps to a new scene" },
+    };
+    for (int row = 0; row < 4; row++) {
+        area.scene = rows[row].scene;
+        area.room = rows[row].room;
+        area.measured = rows[row].measured;
+        area.link.x = rows[row].linkX;
+        area.roomMin = (SohVector3){ -9000, 0, -9000 };
+        area.roomMax = (SohVector3){ 9000, 500, 9000 };
+        SohDiorama_UpdateBoard(&board, &area, eyes, 0.0f, 0.01f);
+        Expect(Near(board.region.center.x, rows[row].expectedX, 0.5f), rows[row].name, row);
+        Expect(Near(board.placement.heading, 2.5f, 1e-5f), "UpdateBoard leaves the placement alone", row);
+    }
+}
+
+static void TestPanelPose(void) {
+    const struct {
+        SohVector3 center, eyes;
+    } rows[] = {
+        { { 0, 0.75f, -0.85f }, { 0, 1.2f, 0 } },
+        { { 0.85f, 0.75f, 0 }, { 0, 1.2f, 0 } },
+        { { 0, 0.75f, 0 }, { 0, 1.6f, 0 } }, // straight above the board
+    };
+    for (int row = 0; row < 3; row++) {
+        SohDioramaPlacement placement = { rows[row].center, 1.0f, 0.8f };
+        float pose[16];
+        SohDiorama_PanelPose(placement, rows[row].eyes, 0.9f, 1.5f, pose);
+        SohVector3 middle = { pose[12], pose[13], pose[14] }, normal = { pose[8], pose[9], pose[10] };
+        SohVector3 toEyes = { rows[row].eyes.x - middle.x, rows[row].eyes.y - middle.y, rows[row].eyes.z - middle.z };
+        float length = sqrtf(toEyes.x * toEyes.x + toEyes.y * toEyes.y + toEyes.z * toEyes.z);
+        float facing = (toEyes.x * normal.x + toEyes.y * normal.y + toEyes.z * normal.z) / length;
+        Expect(Near(facing, 1.0f, 1e-4f), "PanelPose faces the eyes", row);
+        Expect(Near(sqrtf(pose[0] * pose[0] + pose[1] * pose[1] + pose[2] * pose[2]), 0.45f, 1e-4f),
+               "PanelPose's half width", row);
+        Expect(Near(sqrtf(pose[4] * pose[4] + pose[5] * pose[5] + pose[6] * pose[6]), 0.3f, 1e-4f),
+               "PanelPose's half height", row);
+        Expect(Near(pose[1], 0.0f, 1e-5f) && pose[5] > 0.0f, "PanelPose is level", row);
+        float past = hypotf(middle.x - rows[row].eyes.x, middle.z - rows[row].eyes.z) -
+                     hypotf(rows[row].center.x - rows[row].eyes.x, rows[row].center.z - rows[row].eyes.z);
+        Expect(past > 0.4f, "PanelPose stands beyond the board", row);
+    }
+}
+
+static void TestEngineRate(void) {
+    const struct {
+        float displayRate;
+        int expected;
+    } rows[] = { { 120, 60 }, { 90, 45 }, { 60.02f, 60 }, { 100, 50 }, { 45, 45 }, { 5, 0 }, { 900, 0 } };
+    for (int row = 0; row < 7; row++) {
+        Expect(SohDiorama_EngineRate(rows[row].displayRate) == rows[row].expected, "EngineRate", row);
+    }
+}
+
+// A whole session: sit down, carry, turn and scale with pinches, reset.
+static void TestStepPlayer(void) {
+    SohDioramaPlayer player = { 0 };
+    SohDioramaArea area = { .valid = 1, .scene = 3, .link = { 0, 0, 0 } };
+    SohVector3 eyes = { 0, 1.2f, 0 };
+    const float ahead = 3.1415927f;
+    SohDiorama_ForgetPinches();
+    SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    const SohDioramaPlacement first = player.board.placement;
+    Expect(Near(first.center.z, -0.85f, 1e-3f) && Near(first.width, 0.8f, 1e-5f), "StepPlayer sits down", 0);
+
+    SohDiorama_PinchMoved(1, 0.1f, 1.0f, -0.4f);
+    SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    SohDiorama_PinchMoved(1, 0.3f, 1.0f, -0.4f);
+    for (int frame = 0; frame < 200; frame++) {
+        SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    }
+    Expect(Near(player.board.placement.center.x - first.center.x, 0.2f, 0.01f), "StepPlayer carries", 0);
+
+    SohDiorama_PinchMoved(2, 0.5f, 1.0f, -0.4f);
+    SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    SohDiorama_PinchMoved(2, 0.3f, 1.0f, -0.8f); // twice as far, a quarter turn
+    SohDiorama_PinchMoved(3, 9.0f, 9.0f, 9.0f);  // a third hand changes nothing
+    for (int frame = 0; frame < 200; frame++) {
+        SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    }
+    Expect(Near(player.board.placement.width, 1.6f, 0.02f), "StepPlayer scales", 0);
+    Expect(Near(fabsf(sinf(player.board.placement.heading - first.heading)), 1.0f, 0.01f), "StepPlayer turns", 0);
+
+    SohDiorama_PinchEnded(1);
+    SohDiorama_PinchEnded(2);
+    SohDiorama_Reset();
+    SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    Expect(Near(player.board.placement.center.x, first.center.x, 1e-4f) &&
+               Near(player.board.placement.heading, first.heading, 1e-4f) &&
+               Near(player.board.placement.width, first.width, 1e-4f),
+           "StepPlayer resets", 0);
+}
+
 int main(void) {
+    TestStepPlayer();
+    TestEngineRate();
+    TestUpdateBoard();
+    TestPanelPose();
+    TestViewDirection();
     TestRoomFromGame();
     TestInitialPlacement();
     TestFollow();

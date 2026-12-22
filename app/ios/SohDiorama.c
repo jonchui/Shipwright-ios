@@ -6,12 +6,18 @@
 
 // --- Tuning ------------------------------------------------------------------
 
+static const float kPi = 3.14159265f;
+
 // The first placement, metres.
 static const float kInitialWidth = 0.8f;
 static const float kInitialDistance = 0.85f; // eyes to the board's middle, level
 static const float kInitialDrop = 0.45f;     // eyes down to the base's top
 static const float kMinWidth = 0.3f;
 static const float kMaxWidth = 2.4f;
+
+// The panel, metres: this far beyond the board's edge and above its base.
+static const float kPanelGap = 0.12f;
+static const float kPanelRise = 0.16f;
 
 // The region, game units (a child Link stands about 44 tall).
 static const float kMinHalfSide = 250.0f;
@@ -170,6 +176,43 @@ SohDioramaRegion SohDiorama_FollowRegion(SohDioramaRegion region, const SohDiora
     return region;
 }
 
+void SohDiorama_UpdateBoard(SohDioramaBoard* board, const SohDioramaArea* area, SohVector3 eyes, float lookHeading,
+                            float seconds) {
+    if (!area->valid) {
+        return;
+    }
+    int isNewArea = !board->placed || board->scene != area->scene || board->room != area->room;
+    int isFirstMeasure = area->measured && !board->measured;
+    if (!board->placed) {
+        board->placement = SohDiorama_InitialPlacement(eyes, lookHeading, area->cameraHeading);
+        board->placed = 1;
+    }
+    board->region = SohDiorama_FollowRegion(board->region, area, seconds, isNewArea || isFirstMeasure);
+    board->scene = area->scene;
+    board->room = area->room;
+    board->measured = area->measured;
+}
+
+void SohDiorama_PanelPose(SohDioramaPlacement placement, SohVector3 eyes, float width, float aspect,
+                          float roomFromPanel[16]) {
+    float halfWidth = width * 0.5f, halfHeight = halfWidth / aspect;
+    SohVector3 level = Normalize(Vector(placement.center.x - eyes.x, 0.0f, placement.center.z - eyes.z),
+                                 Vector(0.0f, 0.0f, -1.0f));
+    float beyond = placement.width * 0.5f + kPanelGap;
+    SohVector3 center = Vector(placement.center.x + level.x * beyond, placement.center.y + kPanelRise + halfHeight,
+                               placement.center.z + level.z * beyond);
+    SohVector3 normal = Normalize(Subtract(eyes, center), Vector(-level.x, 0.0f, -level.z));
+    SohVector3 right = Normalize(Cross(Vector(0.0f, 1.0f, 0.0f), normal), Vector(1.0f, 0.0f, 0.0f));
+    SohVector3 up = Cross(normal, right);
+    const float matrix[16] = {
+        right.x * halfWidth, right.y * halfWidth, right.z * halfWidth, 0.0f, //
+        up.x * halfHeight,   up.y * halfHeight,   up.z * halfHeight,   0.0f, //
+        normal.x,            normal.y,            normal.z,            0.0f, //
+        center.x,            center.y,            center.z,            1.0f,
+    };
+    memcpy(roomFromPanel, matrix, sizeof(matrix));
+}
+
 SohDioramaFrame SohDiorama_FrameFor(SohDioramaPlacement placement, SohDioramaRegion region, SohVector3 link,
                                     SohVector3 eyes, int cutawayEnabled) {
     SohDioramaFrame frame;
@@ -180,6 +223,22 @@ SohDioramaFrame SohDiorama_FrameFor(SohDioramaPlacement placement, SohDioramaReg
     frame.viewer = SohDiorama_GamePointFromRoom(placement, region, eyes);
     frame.cutawayEnabled = cutawayEnabled;
     return frame;
+}
+
+void SohDiorama_ViewDirection(const SohDioramaFrame* frame, float* heading, float* pitch) {
+    SohVector3 middle = Vector((frame->boxMin.x + frame->boxMax.x) * 0.5f, frame->boxMin.y,
+                               (frame->boxMin.z + frame->boxMax.z) * 0.5f);
+    SohVector3 view = Subtract(middle, frame->viewer);
+    *heading = atan2f(view.x, view.z);
+    *pitch = atan2f(-view.y, hypotf(view.x, view.z));
+}
+
+void SohDiorama_PublishView(const SohDioramaFrame* frame) {
+    float heading, pitch;
+    SohDiorama_ViewDirection(frame, &heading, &pitch);
+    gSohDioramaViewHeading = heading;
+    gSohDioramaViewPitch = pitch;
+    gSohDioramaViewValid = 1;
 }
 
 // --- Eye matrices ------------------------------------------------------------
@@ -531,6 +590,7 @@ int SohDiorama_DrawTriangle(int slot, int isRoom, const float corners[3][SOH_DIO
 void SohDiorama_ReportLink(int scene, int room, float x, float y, float z, float cameraX, float cameraZ) {
     if (gSohDioramaArea.scene != scene || gSohDioramaArea.room != room) {
         gSohDioramaArea.measured = 0; // until the new room has been drawn
+        memset(&sMeasure, 0, sizeof(sMeasure));
     }
     gSohDioramaArea.scene = scene;
     gSohDioramaArea.room = room;
@@ -543,6 +603,33 @@ void SohDiorama_ReportLink(int scene, int room, float x, float y, float z, float
 
 void SohDiorama_ReportNoLink(void) {
     gSohDioramaArea.valid = 0;
+}
+
+int SohDiorama_BillboardAxes(float axes[3][3]) {
+    if (gSohDioramaViewValid == 0) {
+        return 0;
+    }
+    float heading = gSohDioramaViewHeading, pitch = gSohDioramaViewPitch;
+    SohVector3 viewer = Vector(-sinf(heading) * cosf(pitch), sinf(pitch), -cosf(heading) * cosf(pitch));
+    float gameFromEye[16];
+    SohDiorama_LookAt(viewer, Vector(0.0f, 0.0f, 0.0f), gameFromEye);
+    for (int axis = 0; axis < 3; axis++) {
+        memcpy(axes[axis], &gameFromEye[axis * 4], sizeof(float) * 3);
+    }
+    return 1;
+}
+
+int SohDiorama_EngineRate(float displayRate) {
+    if (displayRate < 20.0f || displayRate > 240.0f) {
+        return 0;
+    }
+    float divisor = ceilf(displayRate / 60.5f); // so that a measured 60.02 counts as 60
+    int rate = (int)lroundf(displayRate / divisor);
+    return rate < 20 ? 20 : rate; // the game itself ticks 20 times a second
+}
+
+short SohDiorama_BinaryAngle(float radians) {
+    return (short)(int)lroundf(remainderf(radians, 2.0f * kPi) * 32767.0f / kPi);
 }
 
 int SohDiorama_IsOnBoard(float x, float y, float z) {

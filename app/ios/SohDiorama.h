@@ -92,11 +92,36 @@ float SohDiorama_BaseHeight(float linkHeight, float floorHeight);
 // Moves `region` towards what `area` asks for; `snap` jumps there.
 SohDioramaRegion SohDiorama_FollowRegion(SohDioramaRegion region, const SohDioramaArea* area, float seconds, int snap);
 
-// The crop box, cutaway inputs and view direction for one frame.
+// The board through a session: placed once, then following Link.
+typedef struct SohDioramaBoard {
+    int placed;
+    SohDioramaPlacement placement;
+    SohDioramaRegion region;
+    int scene, room, measured; // of the area the region was last fitted to
+} SohDioramaBoard;
+
+// Places the board when there is first an area to show, then keeps its region
+// on Link: jumping to a new area, gliding within one.
+void SohDiorama_UpdateBoard(SohDioramaBoard* board, const SohDioramaArea* area, SohVector3 eyes, float lookHeading,
+                            float seconds);
+
+// The pose of the flat panel (HUD, dialogue, menus): beyond the board and above
+// it, facing the eyes. Its x and y axes are scaled to half its width and height.
+void SohDiorama_PanelPose(SohDioramaPlacement placement, SohVector3 eyes, float width, float aspect,
+                          float roomFromPanel[16]);
+
+// The crop box and cutaway inputs for one frame.
 SohDioramaFrame SohDiorama_FrameFor(SohDioramaPlacement placement, SohDioramaRegion region, SohVector3 link,
                                     SohVector3 eyes, int cutawayEnabled);
 
+// Publishes how the viewer sees the board, for the game's billboards and stick.
+void SohDiorama_PublishView(const SohDioramaFrame* frame);
+
 // --- Eye matrices ------------------------------------------------------------
+
+// The engine's near and far planes, metres from the eye.
+#define SOH_DIORAMA_NEAR 0.05f
+#define SOH_DIORAMA_FAR 12.0f
 
 void SohDiorama_Multiply(const float left[16], const float right[16], float product[16]);
 
@@ -122,6 +147,9 @@ typedef struct SohDioramaGrab {
     SohVector3 startPoints[2]; // where those hands were then
     SohDioramaPlacement startPlacement;
 } SohDioramaGrab;
+
+// The heading and downward pitch in which the viewer sees the board.
+void SohDiorama_ViewDirection(const SohDioramaFrame* frame, float* heading, float* pitch);
 
 // Moves the board with the hands pinching now. One hand carries it; two also
 // turn it (level) and scale it by the change in the distance between them.
@@ -182,6 +210,17 @@ int SohDiorama_DrawTriangle(int slot, int isRoom, const float corners[3][SOH_DIO
 // Link's position and the game camera, once per game tick.
 void SohDiorama_ReportLink(int scene, int room, float x, float y, float z, float cameraX, float cameraZ);
 void SohDiorama_ReportNoLink(void);
+
+// The x, y and z axes, in game space, of a billboard that faces the viewer.
+// Zero until there is a viewer.
+int SohDiorama_BillboardAxes(float axes[3][3]);
+
+// How often the engine should draw for a display presenting `displayRate` times a
+// second: a whole fraction of it, at most 60. Zero for an implausible rate.
+int SohDiorama_EngineRate(float displayRate);
+
+// Radians as the game's 16-bit angle.
+short SohDiorama_BinaryAngle(float radians);
 
 // Non-zero for an actor on the board or near its edge.
 int SohDiorama_IsOnBoard(float x, float y, float z);
