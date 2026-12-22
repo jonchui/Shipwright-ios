@@ -4209,13 +4209,20 @@ UIView* SohIos_FindMetalViewIn(UIView* v) {
     return nil;
 }
 #if TARGET_OS_VISION
+static BOOL SohIos_ClaimsGamepad(UIView* view) {
+    for (id<UIInteraction> interaction in view.interactions) {
+        if ([interaction isKindOfClass:GCEventInteraction.class]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 // Sends gamepad input to the game instead of turning it into pinches. SDL's own
 // UIWindow lies over the SwiftUI one, so SohRootView's modifier does not reach it.
 static void SohIos_DeliverGamepadEvents(UIWindow* window) {
-    for (id<UIInteraction> interaction in window.interactions) {
-        if ([interaction isKindOfClass:GCEventInteraction.class]) {
-            return;
-        }
+    if (SohIos_ClaimsGamepad(window)) {
+        return;
     }
     GCEventInteraction* gamepadEvents = [[GCEventInteraction alloc] init];
     gamepadEvents.handledEventTypes = GCUIEventTypeGamepad;
@@ -6508,6 +6515,55 @@ void SohIos_OnWindowCreated(struct SDL_Window* sdlWindow) {
     });
 }
 
+#if TARGET_OS_VISION
+// Logs which windows ask for gamepad input: visionOS turns it into pinches for a view that does not.
+static void SohIos_TraceGamepadClaims(void) {
+    for (UIScene* scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) {
+            continue;
+        }
+        for (UIWindow* window in ((UIWindowScene*)scene).windows) {
+            UIView* looked = [window hitTest:CGPointMake(CGRectGetMidX(window.bounds), CGRectGetMidY(window.bounds))
+                                   withEvent:nil];
+            UIView* claimant = looked;
+            while (claimant != nil && !SohIos_ClaimsGamepad(claimant)) {
+                claimant = claimant.superview;
+            }
+            SohIos_Trace(@"window %@ level %.0f key %d hidden %d: center view %@, gamepad claimed by %@",
+                         window.class, window.windowLevel, window.isKeyWindow, window.hidden, looked.class,
+                         claimant.class);
+        }
+    }
+}
+
+// Logs the first few gamepad changes, and the windows' claims five seconds after a gamepad connects.
+static void SohIos_TraceGamepad(unsigned int buttons, int stickX, int stickY) {
+    enum { MAX_CHANGES = 24, STICK_STEP = 40 };
+    static const CFTimeInterval claimsDelay = 5.0;
+    static unsigned int lastButtons;
+    static int lastStickX, lastStickY, changes;
+    static CFTimeInterval connectedAt;
+    static BOOL claimsTraced;
+
+    if (!claimsTraced && GCController.controllers.count > 0) {
+        if (connectedAt == 0) {
+            connectedAt = CACurrentMediaTime();
+        } else if (CACurrentMediaTime() - connectedAt > claimsDelay) {
+            claimsTraced = YES;
+            SohIos_TraceGamepadClaims();
+        }
+    }
+    BOOL stickMoved = abs(stickX - lastStickX) > STICK_STEP || abs(stickY - lastStickY) > STICK_STEP;
+    if ((buttons != lastButtons || stickMoved) && changes < MAX_CHANGES) {
+        changes++;
+        lastButtons = buttons;
+        lastStickX = stickX;
+        lastStickY = stickY;
+        SohIos_Trace(@"direct pad buttons %04x stick %d,%d", buttons, stickX, stickY);
+    }
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // An ordinary gamepad, read directly
 // ---------------------------------------------------------------------------
@@ -6548,14 +6604,7 @@ void SohIos_MergeGamepad(unsigned int* buttons, signed char* stickX, signed char
         SohDirectPad_MergeStick(reading.leftX, reading.leftY, stickX, stickY);
         SohDirectPad_MergeStick(reading.rightX, reading.rightY, rightStickX, rightStickY);
     }
-    // The first few changes only: enough to show in the log that presses arrive.
-    static unsigned int lastButtons;
-    static int traced;
-    if (*buttons != lastButtons && traced < 24) {
-        traced++;
-        SohIos_Trace(@"direct pad buttons %04x stick %d,%d", *buttons, *stickX, *stickY);
-    }
-    lastButtons = *buttons;
+    SohIos_TraceGamepad(*buttons, *stickX, *stickY);
 #endif
 }
 
