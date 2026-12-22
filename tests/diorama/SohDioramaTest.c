@@ -423,6 +423,25 @@ static void TestCutSidesLeaveTheWindow(void) {
     Expect(hidesBeside, "AddCutSides still closes the side beside it", 0);
 }
 
+// Sides under high and low ground lie in one plane: the low one must win.
+static void TestLowerSidesAreInFront(void) {
+    const SohDioramaFrame frame = TestFrame();
+    float depths[2];
+    for (int isHigh = 0; isHigh < 2; isHigh++) {
+        const float height = isHigh ? 300.0f : 0.0f;
+        const SohVector3 ground[3] = { { 500, height, 0 }, { 0, height, 0 }, { 500, height, -100 } };
+        float triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
+        MakeCorners(ground, triangles[0]);
+        for (int index = 0; index < 3; index++) {
+            triangles[0][index][SOH_DIORAMA_CLIP + 2] = 0.5f;
+            triangles[0][index][SOH_DIORAMA_CLIP + 3] = 1.0f;
+        }
+        Expect(SohDiorama_AddCutSides(&frame, kIdentity, triangles, 1) > 1, "both grounds have a side", isHigh);
+        depths[isHigh] = triangles[1][0][SOH_DIORAMA_CLIP + 2];
+    }
+    Expect(depths[0] < depths[1], "AddCutSides puts the lower side in front", 0);
+}
+
 static void TestMeasure(void) {
     gSohDioramaFrames[0] = gSohDioramaFrames[1] = TestFrame();
     float corners[3][SOH_DIORAMA_ATTRIBUTES], triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
@@ -595,6 +614,7 @@ int main(void) {
     TestGroundHeight();
     TestAddCutSides();
     TestCutSidesLeaveTheWindow();
+    TestLowerSidesAreInFront();
     TestStepPlayer();
     TestEngineRate();
     TestUpdateBoard();

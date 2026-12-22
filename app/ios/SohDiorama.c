@@ -25,6 +25,7 @@ static const float kMinHalfExtent = 120.0f;
 static const float kWholeRoomReach = 2.0f; // a room this many reaches from its middle is shown whole
 static const float kHeightShare = 0.8f;    // shown above the base, of the longer half extent
 static const float kReachAboveLink = 150.0f;
+static const float kSideSetBack = 2e-6f; // of depth, for each unit a cut side is tall
 static const float kReachBelowLink = 600.0f;
 static const float kFloorAboveBase = 12.0f; // room for what sags below a floor, such as a web over a hole
 static const float kGroundStep = 50.0f;  // the height of one level of ground
@@ -677,6 +678,8 @@ int SohDiorama_AddCutSides(const SohDioramaFrame* frame, const float clipFromGam
             if (!isOnSide) {
                 continue;
             }
+            // Sides share a plane: the one below lower ground is drawn in front.
+            float setBack = (fmaxf(WorldOf(from).y, WorldOf(to).y) - frame->boxMin.y) * kSideSetBack;
             float corners[4][SOH_DIORAMA_ATTRIBUTES]; // from, to, and the two below
             memcpy(corners[0], from, size);
             memcpy(corners[1], to, size);
@@ -684,6 +687,7 @@ int SohDiorama_AddCutSides(const SohDioramaFrame* frame, const float clipFromGam
             DropToBase(frame, clipFromGame, to, corners[3]);
             for (int index = 0; index < 4; index++) {
                 Shade(corners[index]);
+                corners[index][SOH_DIORAMA_CLIP + 2] += setBack * corners[index][SOH_DIORAMA_CLIP + 3];
             }
             float halves[2][3][SOH_DIORAMA_ATTRIBUTES];
             memcpy(halves[0][0], corners[0], size);
