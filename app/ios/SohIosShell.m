@@ -2720,7 +2720,7 @@ static void SohIos_TraceArm(void) {
             return;
         }
         sSohIosTraceArmed = 1;
-        SohIos_TraceWriteLocked(@"# input-trace: forged input was detected on this device.\n"
+        SohIos_TraceWriteLocked(@"# input-trace: a gamepad connected, or forged input was detected.\n"
                                 @"# Lines above the marker are the buffered lead-up.\n");
         for (NSString* buffered in sSohIosTraceRing) {
             SohIos_TraceWriteLocked(buffered);
@@ -6548,6 +6548,7 @@ static void SohIos_TraceGamepad(unsigned int buttons, int stickX, int stickY) {
     if (!claimsTraced && GCController.controllers.count > 0) {
         if (connectedAt == 0) {
             connectedAt = CACurrentMediaTime();
+            SohIos_TraceArm(); // saves the trace to Documents/input-trace.txt
         } else if (CACurrentMediaTime() - connectedAt > claimsDelay) {
             claimsTraced = YES;
             SohIos_TraceGamepadClaims();
