@@ -6,6 +6,7 @@
 #pragma once
 
 #include "SohDiorama.h"
+#include "SohDioramaHands.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -23,6 +24,7 @@ typedef struct SohDioramaPlayer {
     SohDioramaBoard board;
     SohDioramaGrab grab;
     SohDioramaPinch steadyPinches[2];
+    SohDioramaCarry carry; // Link, in a hand
     float viewWidth;    // SohDiorama_ViewWidth when last looked at; 0 before the board is placed
     float widthTarget;  // the width it is gliding to since that changed, metres; 0 when it is there
 } SohDioramaPlayer;
@@ -38,10 +40,11 @@ void SohDiorama_StepZoom(void);
 void SohDiorama_PinchMoved(int pinchId, float x, float y, float z);
 void SohDiorama_PinchEnded(int pinchId);
 
-// Forgets pinches and resets left over from an earlier session.
+// Forgets pinches, hands and resets left over from an earlier session.
 void SohDiorama_ForgetPinches(void);
 
-// One frame: takes a seat if needed, follows Link and obeys the pinches.
+// One frame: takes a seat if needed, follows Link and obeys the pinches. One that
+// begins at Link carries him; any other moves the board.
 void SohDiorama_StepPlayer(SohDioramaPlayer* player, const SohDioramaArea* area, SohVector3 eyes, float lookHeading,
                            float seconds);
 

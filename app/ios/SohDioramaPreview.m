@@ -22,6 +22,11 @@ extern void Soh3DHudSnapshot(void** texture, unsigned int* tag);
 extern void SohIos_VRApplyEnhancementCVars(int on);
 extern int SohDioramaPreview_Warp(int entrance);
 extern void SohDioramaPreview_CountActors(int* drawn, int* total);
+extern int SohDioramaPreview_DropRupee(float offset);
+extern int SohDioramaPreview_CountRupees(void);
+extern int SohDioramaPreview_Health(void);
+extern void SohDioramaPreview_SetRupees(int rupees);
+extern int SohDioramaPreview_FindItem(float position[3]);
 
 static const int kWidth = 1280, kHeight = 960;
 static const float kTanX = 0.96f, kTanY = 0.72f; // about 88 by 72 degrees
@@ -223,6 +228,25 @@ static NSString* Shoot(NSString* name) {
     return SavePicture(color, name) ? [NSString stringWithFormat:@"ok saved flat=%d", isFlat] : @"err not saved";
 }
 
+// The room point of a place given in the game, from arguments[first] on.
+static SohVector3 RoomPointFromArguments(NSArray<NSString*>* arguments, int first) {
+    float matrix[16];
+    SohDiorama_RoomFromGame(sPlayer.board.placement, sPlayer.board.region, matrix);
+    simd_float4 point = simd_mul(SohDioramaMatrix(matrix),
+                                 simd_make_float4(arguments[first].floatValue, arguments[first + 1].floatValue,
+                                                  arguments[first + 2].floatValue, 1.0f));
+    return (SohVector3){ point.x, point.y, point.z };
+}
+
+static NSString* DescribeHands(void) {
+    SohVector3 feet = { 0 };
+    int isHeld = SohDiorama_HeldLink(&feet);
+    SohDioramaArea area = gSohDioramaArea;
+    return [NSString stringWithFormat:@"ok held=%d link=%.0f,%.0f,%.0f rupees=%d health=%d room=%d", isHeld, area.link.x,
+                                      area.link.y, area.link.z, SohDioramaPreview_CountRupees(),
+                                      SohDioramaPreview_Health(), area.room];
+}
+
 static NSString* Describe(void) {
     int drawn, total;
     SohDioramaPreview_CountActors(&drawn, &total);
@@ -278,6 +302,38 @@ NSString* SohDioramaPreview_HandleCommand(NSArray<NSString*>* arguments) {
         SohDiorama_PinchMoved(value.intValue, arguments[2].floatValue, arguments[3].floatValue,
                               arguments[4].floatValue);
         return @"ok";
+    }
+    // The same, with the pinch at a place in the game.
+    if ([command isEqualToString:@"pinchat"] && arguments.count == 5) {
+        SohVector3 point = RoomPointFromArguments(arguments, 2);
+        SohDiorama_PinchMoved(value.intValue, point.x, point.y, point.z);
+        return @"ok";
+    }
+    if ([command isEqualToString:@"touchat"] && arguments.count == 4) {
+        SohVector3 point = RoomPointFromArguments(arguments, 1);
+        SohVector3 fingertips[SOH_DIORAMA_FINGERS] = { point, point, point, point, point };
+        SohDiorama_SetFingertips(0, fingertips);
+        return @"ok";
+    }
+    if ([command isEqualToString:@"nohand"]) {
+        SohDiorama_SetFingertips(0, NULL);
+        return @"ok";
+    }
+    if ([command isEqualToString:@"rupee"]) {
+        return SohDioramaPreview_DropRupee(value.floatValue) ? @"ok" : @"err no rupee";
+    }
+    if ([command isEqualToString:@"purse"]) {
+        SohDioramaPreview_SetRupees(value.intValue);
+        return @"ok";
+    }
+    if ([command isEqualToString:@"item"]) {
+        float position[3];
+        return SohDioramaPreview_FindItem(position)
+                   ? [NSString stringWithFormat:@"ok item=%.0f,%.0f,%.0f", position[0], position[1], position[2]]
+                   : @"ok none";
+    }
+    if ([command isEqualToString:@"hands"]) {
+        return DescribeHands();
     }
     if ([command isEqualToString:@"release"]) {
         SohDiorama_PinchEnded(value.intValue);

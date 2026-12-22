@@ -121,7 +121,7 @@ soh/assets/yml into $<TARGET_FILE_DIR:soh>/assets lands in the flat iOS
  
  if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
  use_props(${PROJECT_NAME} "${CMAKE_CONFIGURATION_TYPES}" "${DEFAULT_CXX_PROPS}")
-@@ -251,6 +329,104 @@
+@@ -251,6 +329,106 @@
      set_target_properties(${PROJECT_NAME} PROPERTIES
          XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES
          OUTPUT_NAME "soh-macos"
@@ -194,6 +194,8 @@ soh/assets/yml into $<TARGET_FILE_DIR:soh>/assets lands in the flat iOS
 +	</array>
 +	<key>GCSupportsControllerUserInteraction</key>
 +	<true/>
++	<key>NSHandsTrackingUsageDescription</key>
++	<string>On the diorama, your fingertips collect rupees and hearts, and a pinch picks Link up.</string>
 +	<key>NSAccessoryTrackingUsageDescription</key>
 +	<string>Ship of Harkinian uses your PSVR2 Sense controllers as Link's hands, so you can swing your sword and raise your shield by moving your arms.</string>")
 +    endif()

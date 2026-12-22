@@ -1,0 +1,185 @@
+Overlay patch 0076: THE TABLETOP DIORAMA, your hands.
+
+WHAT. While the diorama is shown (app/ios/SohDioramaHands.h):
+  * a fingertip at a rupee, a heart or another small drop collects it, as if
+    Link had walked over it. What he holds up when he gets it (keys, heart
+    pieces, nuts) still needs him to be there;
+  * a pinch at Link holds him. His own update waits, as in the debug fly mode,
+    and he is put where the hand is. Let go of, he drops onto the ground there;
+    with none on the board, or with ground that swallows him, he is back where he was.
+A cutscene, a message, a door or anything else that needs him takes him out of
+the hand first.
+
+--- a/soh/src/overlays/actors/ovl_player_actor/z_player.c
++++ b/soh/src/overlays/actors/ovl_player_actor/z_player.c
+@@ -14323,6 +14323,9 @@
+ static Vec3f sDogSpawnOffset = { 0.0f, 0.0f, -30.0f };
+ 
+ s32 Player_UpdateNoclip(Player* this, PlayState* play);
++#ifdef __IOS__
++static s32 Player_UpdateInHand(Player* this, PlayState* play); /* overlay 0076 */
++#endif
+ 
+ void Player_Update(Actor* thisx, PlayState* play) {
+     static Vec3f sDogSpawnPos;
+@@ -14381,7 +14384,10 @@
+             }
+         }
+ 
+-        Player_UpdateCommon(this, play, &input);
++#ifdef __IOS__
++        if (!Player_UpdateInHand(this, play)) /* overlay 0076 */
++#endif
++            Player_UpdateCommon(this, play, &input);
+     }
+ 
+     MREG(52) = this->actor.world.pos.x;
+@@ -17032,6 +17038,121 @@
+  *
+  * @return true if Noclip is disabled, false if enabled
+  */
++#ifdef __IOS__
++/* SOH_IOS (overlay 0076): on the diorama a pinch picks Link up (SohDioramaHands.h).
++ * While he hangs from it his own update waits, as in the debug fly mode below. */
++#include "SohDioramaHands.h"
++extern volatile int gSohVRFlatLatch;
++
++#define HAND_DROP_MOST 150.0f     /* he is let go no higher than this above the ground: no damage */
++#define HAND_SUNK_MOST 1500.0f    /* how deep in the ground a hand still means the ground above it */
++#define HAND_FLOOR_TOLERANCE 50.0f
++
++static Vec3f sTakenFrom; /* where he was when picked up */
++
++/* Marks him as in the hand; anything that changes his action takes him out. */
++static void Player_Action_InHand(Player* this, PlayState* play) {
++}
++
++static s32 Player_CanBeInHand(Player* this, PlayState* play) {
++    const u32 busy1 = PLAYER_STATE1_LOADING | PLAYER_STATE1_HOOKSHOT_FALLING | PLAYER_STATE1_INPUT_DISABLED |
++                      PLAYER_STATE1_TALKING | PLAYER_STATE1_DEAD | PLAYER_STATE1_GETTING_ITEM |
++                      PLAYER_STATE1_CARRYING_ACTOR | PLAYER_STATE1_HANGING_OFF_LEDGE | PLAYER_STATE1_CLIMBING_LEDGE |
++                      PLAYER_STATE1_CLIMBING_LADDER | PLAYER_STATE1_ON_HORSE | PLAYER_STATE1_DAMAGED |
++                      PLAYER_STATE1_IN_ITEM_CS | PLAYER_STATE1_IN_CUTSCENE | PLAYER_STATE1_FLOOR_DISABLED;
++    const u32 busy2 = PLAYER_STATE2_GRABBED_BY_ENEMY | PLAYER_STATE2_GRABBING_DYNAPOLY | PLAYER_STATE2_FROZEN |
++                      PLAYER_STATE2_CRAWLING | PLAYER_STATE2_OCARINA_PLAYING | PLAYER_STATE2_FORCED_VOID_OUT;
++
++    return (gSohDioramaMode != 0) && (gSohVRFlatLatch == 0) && !(this->stateFlags1 & busy1) &&
++           !(this->stateFlags2 & busy2) && (this->heldActor == NULL) && !Player_InCsMode(play) &&
++           (play->transitionTrigger == TRANS_TRIGGER_OFF) && (play->msgCtx.msgMode == MSGMODE_NONE) &&
++           (play->gameOverCtx.state == GAMEOVER_INACTIVE);
++}
++
++/* The ground under a point, unless it swallows whoever stands on it or lies below
++ * the board: another floor, whose room is not loaded and where no hand reaches. */
++static s32 Player_FindGroundUnder(Player* this, PlayState* play, Vec3f point, f32* height) {
++    CollisionPoly* poly;
++    s32 bgId;
++    u32 property;
++
++    *height = BgCheck_EntityRaycastFloor5(play, &play->colCtx, &poly, &bgId, &this->actor, &point);
++    if ((*height <= BGCHECK_Y_MIN) || !SohDiorama_IsOnBoard(point.x, *height, point.z)) {
++        return false;
++    }
++    property = func_80041EA4(&play->colCtx, poly, bgId);
++    return (property != FLOOR_PROPERTY_5) && (property != FLOOR_PROPERTY_12);
++}
++
++/* Lets go of him over the ground there or, without any, where he was taken from. */
++static void Player_PutDownFromHand(Player* this, PlayState* play) {
++    Vec3f* pos = &this->actor.world.pos;
++    Vec3f above = *pos;
++    f32 height;
++    s32 hasGround;
++
++    above.y += HAND_FLOOR_TOLERANCE;
++    hasGround = Player_FindGroundUnder(this, play, above, &height);
++    if (!hasGround) {
++        above.y += HAND_SUNK_MOST;
++        hasGround = Player_FindGroundUnder(this, play, above, &height);
++    }
++    if (hasGround) {
++        pos->y = CLAMP(pos->y, height, height + HAND_DROP_MOST);
++    } else {
++        *pos = sTakenFrom;
++    }
++    this->actor.home.pos = this->actor.prevPos = *pos;
++    this->actor.velocity.x = this->actor.velocity.y = this->actor.velocity.z = 0.0f;
++    Player_ZeroSpeedXZ(this);
++    this->actor.bgCheckFlags &= ~BGCHECKFLAG_GROUND;
++    this->fallStartHeight = pos->y;
++    this->fallDistance = 0;
++    func_80837B9C(this, play); /* falling, then landing */
++}
++
++/* Non-zero while he is in the hand, which moves him. */
++static s32 Player_UpdateInHand(Player* this, PlayState* play) {
++    SohVector3 feet;
++    f32 height;
++    s32 isInHand = this->actionFunc == Player_Action_InHand;
++    s32 canBeInHand = Player_CanBeInHand(this, play);
++
++    SohDiorama_ReportLinkCanBeHeld(canBeInHand, Player_GetHeight(this));
++    if (!canBeInHand) {
++        SohDiorama_TakeLinkBack();
++    }
++    if (!SohDiorama_HeldLink(&feet)) {
++        if (isInHand) {
++            Player_PutDownFromHand(this, play);
++        }
++        return false;
++    }
++    if (!isInHand) {
++        sTakenFrom = this->actor.world.pos;
++        Player_SetupAction(play, this, Player_Action_InHand, 0);
++        if (this->stateFlags1 & PLAYER_STATE1_IN_WATER) {
++            func_8083D0A8(play, this, 0.0f); /* out of the water */
++            this->stateFlags2 &= ~(PLAYER_STATE2_UNDERWATER | PLAYER_STATE2_DIVING);
++            this->underwaterTimer = 0;
++        }
++        this->stateFlags1 &= ~(PLAYER_STATE1_JUMPING | PLAYER_STATE1_FREEFALL);
++        Player_AnimPlayLoop(play, this, &gPlayerAnim_link_normal_landing_wait);
++    }
++    LinkAnimation_Update(play, &this->skelAnime);
++    this->actor.world.pos.x = feet.x;
++    this->actor.world.pos.y = feet.y;
++    this->actor.world.pos.z = feet.z;
++    this->actor.home.pos = this->actor.prevPos = this->actor.world.pos;
++    this->actor.velocity.x = this->actor.velocity.y = this->actor.velocity.z = 0.0f;
++    Player_ZeroSpeedXZ(this);
++    if (Player_FindGroundUnder(this, play, this->actor.world.pos, &height)) {
++        this->actor.floorHeight = height; /* for his shadow */
++    }
++    return true;
++}
++#endif
++
+ s32 Player_UpdateNoclip(Player* this, PlayState* play) {
+     sControlInput = &play->state.input[0];
+     s32 mask = CVarGetInteger("gDeveloperTools.NoClipBtn", BTN_L | BTN_DRIGHT);
+--- a/soh/src/code/z_en_item00.c
++++ b/soh/src/code/z_en_item00.c
+@@ -9,6 +9,11 @@
+ 
+ #define FLAGS 0
+ 
++#ifdef __IOS__
++#include "SohDioramaHands.h"
++extern volatile int gSohVRFlatLatch;
++#endif
++
+ void EnItem00_Init(Actor* thisx, PlayState* play);
+ void EnItem00_Destroy(Actor* thisx, PlayState* play);
+ void EnItem00_Update(Actor* thisx, PlayState* play);
+@@ -841,6 +846,12 @@
+ 
+     if (!((this->actor.xzDistToPlayer <= 30.0f) && (this->actor.yDistToPlayer >= -50.0f) &&
+           (this->actor.yDistToPlayer <= 50.0f))) {
++#ifdef __IOS__
++        /* SOH_IOS (overlay 0076): on the diorama a fingertip collects it too, unless
++         * the area is shown as a flat picture. */
++        if ((gSohVRFlatLatch != 0) ||
++            !SohDiorama_IsTouched(this->actor.world.pos.x, this->actor.world.pos.y, this->actor.world.pos.z))
++#endif
+         if (!Actor_HasParent(&this->actor, play)) {
+             return;
+         }

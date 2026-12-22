@@ -56,6 +56,9 @@ typedef struct Published {
     cp_layer_renderer_t _layerRenderer;
     ar_session_t _arSession;
     ar_world_tracking_provider_t _worldTracking;
+    ar_session_t _handSession; // apart from the head's, which must run without the permission for hands
+    ar_hand_tracking_provider_t _handTracking;
+    ar_hand_anchor_t _handAnchors[SOH_DIORAMA_HANDS];
     id<MTLCommandQueue> _queue;
     SohDioramaRenderer* _renderer;
     BOOL _targetIsLinear;
@@ -83,8 +86,23 @@ typedef struct Published {
         _worldTracking = ar_world_tracking_provider_create(ar_world_tracking_configuration_create());
         _arSession = ar_session_create();
         ar_session_run(_arSession, ar_data_providers_create_with_data_providers(_worldTracking, NULL));
+        [self startHandTracking];
     }
     return self;
+}
+
+// Asks for permission the first time. Refused, or unsupported, there are no
+// fingertips and pinches stay where the system reports them.
+- (void)startHandTracking {
+    if (!ar_hand_tracking_provider_is_supported()) {
+        return;
+    }
+    for (int hand = 0; hand < SOH_DIORAMA_HANDS; hand++) {
+        _handAnchors[hand] = ar_hand_anchor_create();
+    }
+    _handTracking = ar_hand_tracking_provider_create(ar_hand_tracking_configuration_create());
+    _handSession = ar_session_create();
+    ar_session_run(_handSession, ar_data_providers_create_with_data_providers(_handTracking, NULL));
 }
 
 // Runs until asked to stop. YES when the system took the space away.
@@ -133,6 +151,7 @@ typedef struct Published {
                          _worldTracking, presentationTime, anchor) == ar_device_anchor_query_status_success;
     if (isTracked) {
         simd_float4x4 roomFromDevice = ar_device_anchor_get_origin_from_anchor_transform(anchor);
+        [self reportHandsAt:presentationTime];
         [self moveBoardWithHead:roomFromDevice];
         [self adoptEyeSize:drawable];
         [self publishForDrawable:drawable anchor:anchor roomFromDevice:roomFromDevice];
@@ -156,6 +175,43 @@ typedef struct Published {
     _renderer = [[SohDioramaRenderer alloc] initWithDevice:color.device
                                                colorFormat:format
                                                depthFormat:cp_drawable_get_depth_texture(drawable, 0).pixelFormat];
+}
+
+// --- The hands ---------------------------------------------------------------
+
+- (void)reportHandsAt:(CFTimeInterval)time {
+    if (_handTracking == nil) {
+        return;
+    }
+    BOOL isKnown = ar_data_provider_get_state(_handTracking) == ar_data_provider_state_running &&
+                   ar_hand_tracking_provider_query_anchors_at_timestamp(_handTracking, time, _handAnchors[0],
+                                                                        _handAnchors[1]) ==
+                       ar_hand_anchor_query_status_success;
+    for (int hand = 0; hand < SOH_DIORAMA_HANDS; hand++) {
+        SohVector3 fingertips[SOH_DIORAMA_FINGERS];
+        BOOL isTracked = isKnown && ReadFingertips(_handAnchors[hand], fingertips);
+        SohDiorama_SetFingertips(hand, isTracked ? fingertips : NULL);
+    }
+}
+
+static BOOL ReadFingertips(ar_hand_anchor_t anchor, SohVector3 fingertips[SOH_DIORAMA_FINGERS]) {
+    static const ar_hand_skeleton_joint_name_t kTips[SOH_DIORAMA_FINGERS] = {
+        ar_hand_skeleton_joint_name_thumb_tip,       ar_hand_skeleton_joint_name_index_finger_tip,
+        ar_hand_skeleton_joint_name_middle_finger_tip, ar_hand_skeleton_joint_name_ring_finger_tip,
+        ar_hand_skeleton_joint_name_little_finger_tip,
+    };
+    ar_hand_skeleton_t skeleton =
+        ar_trackable_anchor_is_tracked(anchor) ? ar_hand_anchor_get_hand_skeleton(anchor) : nil;
+    if (skeleton == nil) {
+        return NO;
+    }
+    simd_float4x4 roomFromHand = ar_anchor_get_origin_from_anchor_transform(anchor);
+    for (int finger = 0; finger < SOH_DIORAMA_FINGERS; finger++) {
+        ar_skeleton_joint_t joint = ar_hand_skeleton_get_joint_named(skeleton, kTips[finger]);
+        simd_float4 tip = simd_mul(roomFromHand, ar_skeleton_joint_get_anchor_from_joint_transform(joint)).columns[3];
+        fingertips[finger] = (SohVector3){ tip.x, tip.y, tip.z };
+    }
+    return YES;
 }
 
 // --- The board ---------------------------------------------------------------

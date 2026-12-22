@@ -64,9 +64,11 @@ void SohDiorama_ForgetPinches(void) {
     memset(sPinches, 0, sizeof(sPinches));
     sResetRequested = 0;
     os_unfair_lock_unlock(&sLock);
+    SohDiorama_ForgetHands();
 }
 
 static void TakeSeat(SohDioramaPlayer* player, SohVector3 eyes, float lookHeading) {
+    SohDiorama_LetGoOfLink(&player->carry);
     memset(player, 0, sizeof(*player));
     player->hasSeat = 1;
     player->seatEyes = eyes;
@@ -103,6 +105,30 @@ static void StepZoomWidth(SohDioramaPlayer* player, float seconds) {
     }
 }
 
+// Takes Link with a pinch that has just begun at him, holds him, or lets go of him
+// when his pinch has ended. `begun` tells which pinches are new.
+static void StepCarry(SohDioramaPlayer* player, const SohDioramaArea* area, const SohDioramaPinch pinches[2],
+                      const int begun[2], float seconds) {
+    SohDioramaCarry* carry = &player->carry;
+    int isPinched = 0;
+    for (int index = 0; index < 2; index++) {
+        if (pinches[index].pinchId == 0) {
+            continue;
+        }
+        SohVector3 point = SohDiorama_PinchPoint(pinches[index].point);
+        if (begun[index]) {
+            SohDiorama_PickUpLink(carry, &player->board, area, pinches[index].pinchId, point);
+        }
+        if (pinches[index].pinchId == carry->pinchId) {
+            isPinched = 1;
+            SohDiorama_HoldLink(carry, &player->board, point, seconds);
+        }
+    }
+    if (carry->pinchId != 0 && !isPinched) {
+        SohDiorama_LetGoOfLink(carry);
+    }
+}
+
 void SohDiorama_StepPlayer(SohDioramaPlayer* player, const SohDioramaArea* area, SohVector3 eyes, float lookHeading,
                            float seconds) {
     SohDioramaPinch pinches[2];
@@ -115,7 +141,16 @@ void SohDiorama_StepPlayer(SohDioramaPlayer* player, const SohDioramaArea* area,
     if (wantsReset || !player->hasSeat) {
         TakeSeat(player, eyes, lookHeading);
     }
-    SohDiorama_UpdateBoard(&player->board, area, player->seatEyes, player->seatHeading, seconds);
+    // The board follows Link, but not while he is in a hand: it would run away from it.
+    int isCarrying = player->carry.pinchId != 0 && SohDiorama_IsLinkHeld();
+    const SohDioramaArea* shown = isCarrying ? &player->carry.area : area;
+    SohDiorama_UpdateBoard(&player->board, shown, player->seatEyes, player->seatHeading, seconds);
+
+    int begun[2];
+    for (int index = 0; index < 2; index++) {
+        begun[index] = pinches[index].pinchId != 0 && pinches[index].pinchId != player->steadyPinches[index].pinchId;
+    }
+    StepCarry(player, area, pinches, begun, seconds);
 
     int handCount = 0, handIds[2] = { 0, 0 };
     SohVector3 points[2] = { { 0 } };
@@ -125,7 +160,7 @@ void SohDiorama_StepPlayer(SohDioramaPlayer* player, const SohDioramaArea* area,
             pinches[index].point = SohDiorama_SteadyPoint(steady->point, pinches[index].point, seconds);
         }
         *steady = pinches[index];
-        if (steady->pinchId != 0) {
+        if (steady->pinchId != 0 && steady->pinchId != player->carry.pinchId) {
             handIds[handCount] = steady->pinchId;
             points[handCount] = steady->point;
             handCount++;
@@ -137,4 +172,5 @@ void SohDiorama_StepPlayer(SohDioramaPlayer* player, const SohDioramaArea* area,
     StepZoomWidth(player, seconds);
     player->board.placement =
         SohDiorama_UpdateGrab(&player->grab, player->board.placement, handCount, handIds, points);
+    SohDiorama_PublishFingertips(&player->board);
 }

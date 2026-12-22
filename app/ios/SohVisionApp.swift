@@ -772,6 +772,8 @@ struct SohDioramaHelpView: View {
         Form {
             Section("Diorama") {
                 Label("Look at the board, pinch and drag to move it", systemImage: "hand.pinch")
+                Label("Reach in and pinch Link to pick him up", systemImage: "figure.stand")
+                Label("Touch rupees and hearts to collect them", systemImage: "hand.point.up.left")
                 Label("Pinch with both hands to turn and scale it", systemImage: "arrow.up.left.and.arrow.down.right")
                 Label("Zoom, or L3, steps between close, wide, far and the whole map", systemImage: "plus.magnifyingglass")
                 Label("Reset, or R3, puts it back in front of you", systemImage: "arrow.counterclockwise")

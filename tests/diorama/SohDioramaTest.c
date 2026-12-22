@@ -1,5 +1,6 @@
 // Table tests for app/ios/SohDiorama.c. Run them with scripts/test-diorama.sh.
 #include "SohDioramaPlayer.h"
+#include "SohDioramaHands.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -697,6 +698,210 @@ static void TestZoom(void) {
     Expect(Near(player.board.placement.width, 2.4f, 0.01f) && player.widthTarget == 0.0f, "a zoom at the limit", 0);
 }
 
+// --- Hands -------------------------------------------------------------------
+
+// A large area with Link in the middle of what is shown.
+static const SohVector3 kHandEyes = { 0.0f, 1.5f, 0.0f };
+
+static SohDioramaArea HandArea(void) {
+    SohDioramaArea area = { 0 };
+    area.valid = area.measured = 1;
+    area.link = (SohVector3){ 0.0f, 0.0f, 0.0f };
+    area.roomMin = area.mapMin = (SohVector3){ -5000.0f, 0.0f, -5000.0f };
+    area.roomMax = area.mapMax = (SohVector3){ 5000.0f, 400.0f, 5000.0f };
+    return area;
+}
+
+static void StepHands(SohDioramaPlayer* player, const SohDioramaArea* area, int frames) {
+    for (int frame = 0; frame < frames; frame++) {
+        SohDiorama_StepPlayer(player, area, kHandEyes, 0.0f, 0.01f);
+    }
+}
+
+static SohVector3 RoomPoint(const SohDioramaPlayer* player, SohVector3 game) {
+    float matrix[16];
+    SohDiorama_RoomFromGame(player->board.placement, player->board.region, matrix);
+    return Transform(matrix, game);
+}
+
+static void Pinch(int pinchId, SohVector3 point) {
+    SohDiorama_PinchMoved(pinchId, point.x, point.y, point.z);
+}
+
+static SohDioramaPlayer StartHands(const SohDioramaArea* area, int canBeHeld) {
+    SohDioramaPlayer player = { 0 };
+    SohDiorama_ForgetPinches();
+    SohDiorama_ReportLinkCanBeHeld(canBeHeld, 50.0f);
+    StepHands(&player, area, 300);
+    return player;
+}
+
+static void TestTouch(void) {
+    const SohDioramaArea area = HandArea();
+    gSohDioramaMode = 1;
+    SohDioramaPlayer player = StartHands(&area, 1);
+    SohVector3 far = RoomPoint(&player, (SohVector3){ 400.0f, 300.0f, 400.0f });
+    SohVector3 at = RoomPoint(&player, (SohVector3){ 100.0f, 15.0f, 50.0f });
+    SohVector3 fingertips[SOH_DIORAMA_FINGERS] = { far, at, far, far, far };
+    Expect(!SohDiorama_IsTouched(100.0f, 0.0f, 50.0f), "no hand touches nothing", 0);
+    SohDiorama_SetFingertips(1, fingertips);
+    StepHands(&player, &area, 1);
+    const struct {
+        SohVector3 item;
+        int touched;
+    } rows[] = {
+        { { 100.0f, 0.0f, 50.0f }, 1 },   // in its middle
+        { { 100.0f, 10.0f, 50.0f }, 1 },  // in the air
+        { { 110.0f, 0.0f, 50.0f }, 1 },   // beside it
+        { { 160.0f, 0.0f, 50.0f }, 0 },   // the next one
+        { { 100.0f, 80.0f, 50.0f }, 0 },  // above the finger
+        { { 100.0f, -80.0f, 50.0f }, 0 }, // on the floor below
+    };
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
+        Expect(SohDiorama_IsTouched(rows[row].item.x, rows[row].item.y, rows[row].item.z) == rows[row].touched, "touch",
+               row);
+    }
+    gSohDioramaMode = 0;
+    Expect(!SohDiorama_IsTouched(100.0f, 0.0f, 50.0f), "only in the diorama", 0);
+    gSohDioramaMode = 1;
+    SohDiorama_SetFingertips(1, NULL);
+    StepHands(&player, &area, 1);
+    Expect(!SohDiorama_IsTouched(100.0f, 0.0f, 50.0f), "a lost hand lets go", 0);
+}
+
+static void TestCarry(void) {
+    SohDioramaArea area = HandArea();
+    SohVector3 feet;
+    SohDioramaPlayer player = StartHands(&area, 1);
+    const SohDioramaBoard before = player.board;
+    Expect(!SohDiorama_HeldLink(&feet), "nobody holds him at first", 0);
+
+    // Taken by the head and moved: he hangs under the pinch and the board stays.
+    Pinch(1, RoomPoint(&player, (SohVector3){ 0.0f, 50.0f, 0.0f }));
+    StepHands(&player, &area, 1);
+    Expect(SohDiorama_HeldLink(&feet), "a pinch at Link holds him", 0);
+    Pinch(1, RoomPoint(&player, (SohVector3){ 200.0f, 150.0f, -100.0f }));
+    for (int frame = 0; frame < 200; frame++) {
+        StepHands(&player, &area, 1);
+        SohDiorama_HeldLink(&area.link); // the game follows
+    }
+    Expect(SohDiorama_HeldLink(&feet) && NearPoint(feet, (SohVector3){ 200.0f, 100.0f, -100.0f }, 2.0f),
+           "he hangs under the pinch", 0);
+    Expect(memcmp(&before.placement, &player.board.placement, sizeof(before.placement)) == 0, "the board stays put", 0);
+    Expect(NearPoint(before.region.center, player.board.region.center, 0.5f), "the board does not follow him", 0);
+
+    // Never past the board's edges, nor into its base.
+    Pinch(1, RoomPoint(&player, (SohVector3){ 9000.0f, -900.0f, 0.0f }));
+    StepHands(&player, &area, 300);
+    SohDiorama_HeldLink(&feet);
+    Expect(feet.x < before.region.center.x + before.region.halfX && feet.x > 100.0f, "he stays on the board", 0);
+    Expect(feet.y >= before.region.center.y, "he stays above the base", 0);
+    Pinch(1, RoomPoint(&player, (SohVector3){ 0.0f, 9000.0f, 0.0f }));
+    StepHands(&player, &area, 300);
+    SohDiorama_HeldLink(&feet);
+    Expect(feet.y + 50.0f <= before.region.center.y + before.region.height, "he stays below the top", 0);
+
+    // Another hand moves the board meanwhile.
+    Pinch(2, (SohVector3){ 0.5f, 0.5f, 0.5f });
+    StepHands(&player, &area, 1);
+    Pinch(2, (SohVector3){ 0.6f, 0.5f, 0.5f });
+    StepHands(&player, &area, 200);
+    Expect(Near(player.board.placement.center.x, before.placement.center.x + 0.1f, 0.005f), "the other hand moves the board",
+           0);
+    Expect(SohDiorama_HeldLink(&feet), "still held", 0);
+    SohDiorama_PinchEnded(2);
+
+    SohDiorama_PinchEnded(1);
+    StepHands(&player, &area, 1);
+    Expect(!SohDiorama_HeldLink(&feet), "let go", 0);
+}
+
+static void TestCarryGrip(void) {
+    // Wherever he is taken by, he does not jump; past his head or feet he comes to the hand.
+    const struct {
+        float pinchHeight, feetHeight;
+    } rows[] = { { 50.0f, 0.0f }, { 25.0f, 0.0f }, { 0.0f, 0.0f }, { 70.0f, 20.0f } };
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
+        const SohDioramaArea area = HandArea();
+        SohVector3 feet;
+        SohDioramaPlayer player = StartHands(&area, 1);
+        Pinch(1, RoomPoint(&player, (SohVector3){ 0.0f, rows[row].pinchHeight, 0.0f }));
+        StepHands(&player, &area, 1);
+        Expect(SohDiorama_HeldLink(&feet) && Near(feet.y, rows[row].feetHeight, 1.0f), "grip", row);
+        SohDiorama_PinchEnded(1);
+    }
+    // Not into the next room, though the board shows it.
+    SohDioramaArea area = HandArea();
+    area.roomMax.x = 150.0f;
+    SohVector3 feet;
+    SohDiorama_SetZoom((SohDioramaZoom)(SOH_DIORAMA_ZOOM_COUNT - 1)); // the whole map
+    SohDioramaPlayer player = StartHands(&area, 1);
+    Pinch(1, RoomPoint(&player, (SohVector3){ 0.0f, 50.0f, 0.0f }));
+    StepHands(&player, &area, 1);
+    Pinch(1, RoomPoint(&player, (SohVector3){ 2000.0f, 150.0f, 0.0f }));
+    StepHands(&player, &area, 300);
+    Expect(SohDiorama_HeldLink(&feet) && feet.x <= 150.0f && feet.x > 100.0f, "he stays in his room", 0);
+    SohDiorama_SetZoom((SohDioramaZoom)0);
+}
+
+static void TestCarryRefused(void) {
+    SohDioramaArea area = HandArea();
+    SohVector3 feet;
+    // During a cutscene the pinch moves the board, as anywhere else.
+    SohDioramaPlayer player = StartHands(&area, 0);
+    Pinch(1, RoomPoint(&player, (SohVector3){ 0.0f, 50.0f, 0.0f }));
+    StepHands(&player, &area, 1);
+    Expect(!SohDiorama_HeldLink(&feet) && player.grab.handCount == 1, "not in a cutscene", 0);
+    // Nor does a pinch that began elsewhere take him when it passes.
+    player = StartHands(&area, 1);
+    Pinch(1, RoomPoint(&player, (SohVector3){ 300.0f, 50.0f, 0.0f }));
+    StepHands(&player, &area, 1);
+    Expect(!SohDiorama_HeldLink(&feet) && player.grab.handCount == 1, "a pinch away from him moves the board", 0);
+    Pinch(1, RoomPoint(&player, (SohVector3){ 0.0f, 50.0f, 0.0f }));
+    StepHands(&player, &area, 1);
+    Expect(!SohDiorama_HeldLink(&feet), "a passing pinch does not take him", 0);
+    // Taken back by the game, he needs a new pinch, and the old one does nothing.
+    player = StartHands(&area, 1);
+    Pinch(1, RoomPoint(&player, (SohVector3){ 0.0f, 50.0f, 0.0f }));
+    StepHands(&player, &area, 1);
+    SohDiorama_TakeLinkBack();
+    StepHands(&player, &area, 5);
+    Expect(!SohDiorama_HeldLink(&feet) && player.grab.handCount == 0, "taken back", 0);
+    SohDiorama_PinchEnded(1);
+    StepHands(&player, &area, 1);
+    Pinch(2, RoomPoint(&player, (SohVector3){ 0.0f, 50.0f, 0.0f }));
+    StepHands(&player, &area, 1);
+    Expect(SohDiorama_HeldLink(&feet), "a new pinch takes him again", 0);
+    // Putting the board back, or leaving, lets go of him.
+    SohDiorama_Reset();
+    SohDiorama_PinchEnded(2);
+    StepHands(&player, &area, 1);
+    Expect(!SohDiorama_HeldLink(&feet), "a reset lets go", 0);
+    player = StartHands(&area, 1);
+    Pinch(3, RoomPoint(&player, (SohVector3){ 0.0f, 50.0f, 0.0f }));
+    StepHands(&player, &area, 1);
+    SohDiorama_ForgetPinches();
+    Expect(!SohDiorama_HeldLink(&feet), "leaving lets go", 0);
+}
+
+static void TestPinchPoint(void) {
+    const SohVector3 thumb = { 0.10f, 1.0f, -0.5f }, index = { 0.12f, 1.0f, -0.5f };
+    const SohVector3 fingertips[SOH_DIORAMA_FINGERS] = { thumb, index, index, index, index };
+    const struct {
+        SohVector3 reported, expected;
+    } rows[] = {
+        { { 0.15f, 1.05f, -0.45f }, { 0.11f, 1.0f, -0.5f } }, // the system's idea of the same hand
+        { { -0.3f, 1.0f, -0.5f }, { -0.3f, 1.0f, -0.5f } },   // the other, untracked hand
+    };
+    SohDiorama_ForgetPinches();
+    SohDiorama_SetFingertips(0, fingertips);
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
+        Expect(NearPoint(SohDiorama_PinchPoint(rows[row].reported), rows[row].expected, 1e-4f), "PinchPoint", row);
+    }
+    SohDiorama_SetFingertips(0, NULL);
+    Expect(NearPoint(SohDiorama_PinchPoint(rows[0].reported), rows[0].reported, 1e-4f), "PinchPoint without a hand", 0);
+}
+
 int main(void) {
     TestZoom();
     SohDiorama_SetZoom(SOH_DIORAMA_ZOOM_WIDE); // what the tests below were written for
@@ -717,6 +922,11 @@ int main(void) {
     TestClipTriangle();
     TestWindow();
     TestMeasure();
+    TestTouch();
+    TestCarry();
+    TestCarryGrip();
+    TestCarryRefused();
+    TestPinchPoint();
     printf("diorama: %d checks, %d failures\n", sChecks, sFailures);
     return sFailures == 0 ? 0 : 1;
 }

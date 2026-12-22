@@ -232,7 +232,7 @@ it, the renderer shared by headset and simulator, and the simulator's preview.
 +    # Overlay 0070: the tabletop diorama's maths, shared by the shell, the game
 +    # and the Fast3D interpreter.
 +    target_sources(${PROJECT_NAME} PRIVATE "${SOH_IOS_SHELL_DIR}/SohDiorama.c"
-+        "${SOH_IOS_SHELL_DIR}/SohDioramaPlayer.c"
++        "${SOH_IOS_SHELL_DIR}/SohDioramaPlayer.c" "${SOH_IOS_SHELL_DIR}/SohDioramaHands.c"
 +        "${SOH_IOS_SHELL_DIR}/SohDioramaRenderer.m" "${SOH_IOS_SHELL_DIR}/SohDioramaPreview.m"
 +        "${SOH_IOS_SHELL_DIR}/SohDioramaPreviewWarp.c")
 +    if(SOH_VISIONOS)
