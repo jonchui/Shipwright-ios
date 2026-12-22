@@ -206,7 +206,7 @@ it already owns.
 
 --- a/soh/src/code/padmgr.c
 +++ b/soh/src/code/padmgr.c
-@@ -317,7 +317,307 @@
+@@ -317,7 +317,317 @@
      }
      osRecvMesg(queue, NULL, OS_MESG_BLOCK);
      osContGetReadData(padMgr->pads);
@@ -500,6 +500,16 @@ it already owns.
 +                    padMgr->pads[0].right_stick_y = (s8)sohVrRsy;
 +                }
 +            }
++        }
++        /* An ordinary gamepad, read straight from GameController. */
++        {
++            extern void SohIos_MergeGamepad(unsigned int* buttons, signed char* stickX, signed char* stickY,
++                                            signed char* rightStickX, signed char* rightStickY);
++            unsigned int sohPadButtons = 0;
++
++            SohIos_MergeGamepad(&sohPadButtons, &padMgr->pads[0].stick_x, &padMgr->pads[0].stick_y,
++                                &padMgr->pads[0].right_stick_x, &padMgr->pads[0].right_stick_y);
++            padMgr->pads[0].button |= sohPadButtons;
 +        }
 +        /* Diagnostic: exactly what was OR'd in this tick. Bits present here and
 +         * absent from 0039's gSohVRPadCur are the C-mask collision the header

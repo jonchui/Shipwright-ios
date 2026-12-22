@@ -1232,6 +1232,7 @@ volatile int gSohVRPhysVersion = 0;
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <SDL.h>
 #import <SDL_syswm.h>
+#import "SohDirectPad.h"
 #import "SohIosShell.h"
 
 #include <arpa/inet.h>
@@ -6505,6 +6506,57 @@ void SohIos_OnWindowCreated(struct SDL_Window* sdlWindow) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(),
                        ^{ SohIos_InstallOverlayWhenReady(window, 0); });
     });
+}
+
+// ---------------------------------------------------------------------------
+// An ordinary gamepad, read directly
+// ---------------------------------------------------------------------------
+//
+// Reads every ordinary gamepad from GameController and merges it into the game's input, as Mario64MR does. On the
+// headset a DualShock 4 connected but did nothing through SDL. The PS VR2 Sense pair has its own path, below.
+// Called once per input read, on the game thread (overlay 0047).
+void SohIos_MergeGamepad(unsigned int* buttons, signed char* stickX, signed char* stickY, signed char* rightStickX,
+                         signed char* rightStickY) {
+#if TARGET_OS_VISION
+    if (SohIos_IsMenuOpen()) {
+        return; // the port's own menu is using the gamepad
+    }
+    for (GCController* controller in GCController.controllers) {
+        GCExtendedGamepad* pad = controller.extendedGamepad;
+        if (pad == nil || SohSense_IsSpatialController((__bridge void*)controller)) {
+            continue;
+        }
+        const SohGamepadReading reading = {
+            .a = pad.buttonA.isPressed,
+            .b = pad.buttonB.isPressed,
+            .x = pad.buttonX.isPressed,
+            .menu = pad.buttonMenu.isPressed,
+            .leftTrigger = pad.leftTrigger.isPressed,
+            .rightTrigger = pad.rightTrigger.isPressed,
+            .leftBumper = pad.leftShoulder.isPressed,
+            .rightBumper = pad.rightShoulder.isPressed,
+            .dpadUp = pad.dpad.up.isPressed,
+            .dpadDown = pad.dpad.down.isPressed,
+            .dpadLeft = pad.dpad.left.isPressed,
+            .dpadRight = pad.dpad.right.isPressed,
+            .leftX = pad.leftThumbstick.xAxis.value,
+            .leftY = pad.leftThumbstick.yAxis.value,
+            .rightX = pad.rightThumbstick.xAxis.value,
+            .rightY = pad.rightThumbstick.yAxis.value,
+        };
+        *buttons |= SohDirectPad_Buttons(&reading);
+        SohDirectPad_MergeStick(reading.leftX, reading.leftY, stickX, stickY);
+        SohDirectPad_MergeStick(reading.rightX, reading.rightY, rightStickX, rightStickY);
+    }
+    // The first few changes only: enough to show in the log that presses arrive.
+    static unsigned int lastButtons;
+    static int traced;
+    if (*buttons != lastButtons && traced < 24) {
+        traced++;
+        SohIos_Trace(@"direct pad buttons %04x stick %d,%d", *buttons, *stickX, *stickY);
+    }
+    lastButtons = *buttons;
+#endif
 }
 
 // ---------------------------------------------------------------------------

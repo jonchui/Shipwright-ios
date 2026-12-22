@@ -54,7 +54,7 @@ static const float kSteadySpeed = 0.15f; // metres per second
 
 volatile int gSohDioramaMode = 0;
 volatile int gSohDioramaCullingOn = 0;
-volatile float gSohDioramaReach = 350.0f;
+volatile float gSohDioramaReach = 600.0f;
 volatile int gSohDioramaCutawayOn = 1;
 volatile int gSohDioramaViewValid = 0;
 volatile float gSohDioramaViewHeading = 0.0f;
