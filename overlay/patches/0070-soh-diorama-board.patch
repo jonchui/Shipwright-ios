@@ -1,0 +1,241 @@
+Overlay patch 0070: THE TABLETOP DIORAMA, drawing the board.
+
+WHY. The visionOS shell shows the current area as a small board standing in
+the user's room (app/ios/SohDiorama.h). It publishes an eye matrix per eye that
+maps game space onto the board, through the same gSohVREyeVP slots VR uses
+(0031), so the interpreter already draws the area there. What is missing is an
+edge: the area runs on far past the board, and the sky, screen fades and 2D
+rectangles are placed by the game's own camera or by none at all.
+
+WHAT. During the two eye passes, and only while gSohDioramaMode is on:
+  * GfxSpVertex keeps each corner's world position (its model matrix alone) and
+    whether an eye matrix placed it;
+  * GfxSpTri1 leaves out rectangles and whatever no eye matrix placed, and hands
+    the rest to SohDiorama_DrawTriangle, which crops to the board and cuts room
+    geometry away in front of Link. Cropping is on the CPU: the shaders ship
+    prebuilt in soh.o2r. The pieces are drawn through the three vertex slots
+    kept for rectangles, which are not drawn in these passes;
+  * the no-op tags 0x5C and 0x5D (0072) say which triangles are room geometry;
+  * distance fog is replaced by the fog at Link, so it neither hides the board's
+    far side nor loses the colour flashes that are made of fog.
+The HUD pass, the flat picture (gSohVRPairFlat) and every other mode are
+untouched.
+
+SohDiorama.c is plain C with table tests (scripts/test-diorama.sh). CMake adds
+it, the renderer shared by headset and simulator, and the simulator's preview.
+
+--- a/libultraship/include/fast/interpreter.h
++++ b/libultraship/include/fast/interpreter.h
+@@ -452,6 +452,9 @@
+     void GfxSpVertex(size_t numVertices, size_t destIndex, const F3DVtx* vertices);
+     void GfxSpModifyVertex(uint16_t vtxIdx, uint8_t where, uint32_t val);
+     void GfxSpTri1(uint8_t vtx1Idx, uint8_t vtx2Idx, uint8_t vtx3Idx, bool isRect);
++#ifdef __IOS__
++    bool SohDioramaDrawTriangle(const uint8_t indices[3], bool isRectangle); // overlay 0070
++#endif
+     void GfxSpGeometryMode(uint32_t clear, uint32_t set);
+     void GfxSpExtraGeometryMode(uint32_t clear, uint32_t set);
+     void GfxSpMovememF3dex2(uint8_t index, uint8_t offset, const void* data);
+--- a/libultraship/src/fast/interpreter.cpp
++++ b/libultraship/src/fast/interpreter.cpp
+@@ -1794,7 +1794,105 @@
+     }
+     memcpy(res, tmp, sizeof(tmp));
+ }
++
++#ifdef __IOS__
++// SOH_IOS (overlay 0070): the tabletop diorama. The eye passes of overlay 0031
++// draw the area as a board standing in the room, so each world triangle is
++// cropped to the board here, on the CPU, and whatever was not placed by an eye
++// matrix (sky, screen fades, 2D rectangles) is left out: the room shows there.
++#include "SohDiorama.h"
++
++static bool sSohDioramaInRoom = false;   // between the room's sentinels (overlay 0072)
++static bool sSohDioramaEmitting = false; // drawing pieces that are already cropped
+ 
++struct SohDioramaCorner {
++    float world[3];
++    bool onBoard; // placed by an eye matrix
++};
++static SohDioramaCorner sSohDioramaCorners[MAX_VERTICES + 4];
++
++static bool SohDioramaIsDrawn() {
++    const bool isEyePass = sSoh3DEye == 1 || sSoh3DEye == 2;
++    return isEyePass && gSohDioramaMode != 0 && gSohVRMode != 0 && gSohVREyeVPValid != 0 && gSohVRPairFlat == 0;
++}
++
++// The draws whose matrix Soh3DStereoP replaces with the eye's: in perspective,
++// and not the sky.
++static bool SohDioramaIsWorldProjection(const float projection[4][4]) {
++    const float x = projection[0][3], y = projection[1][3], z = projection[2][3];
++    return sSoh3DSkybox == 0 && x * x + y * y + z * z >= 0.25f;
++}
++
++// The fog factor of the game's own view at Link, for every vertex: distance fog
++// would hide the board's far side, while colour flashes (which are fog) stay.
++static float SohDioramaFogAtLink(const float projection[4][4], int16_t fogMultiplier, int16_t fogOffset) {
++    const SohVector3 link = gSohDioramaArea.link;
++    const float z = link.x * projection[0][2] + link.y * projection[1][2] + link.z * projection[2][2] +
++                    projection[3][2];
++    const float w = link.x * projection[0][3] + link.y * projection[1][3] + link.z * projection[2][3] +
++                    projection[3][3];
++    if (w < 0.001f) {
++        return 0.0f;
++    }
++    return Ship::Math::clamp(z / w * fogMultiplier + fogOffset, 0.0f, 255.0f);
++}
++
++// Crops a triangle to the diorama's board. True when it
++// has been dealt with here: left out, or drawn as the pieces that remain.
++bool Interpreter::SohDioramaDrawTriangle(const uint8_t indices[3], bool isRectangle) {
++    if (sSohDioramaEmitting || mFbActive || !SohDioramaIsDrawn()) {
++        return false;
++    }
++    if (isRectangle) {
++        return true;
++    }
++    float corners[3][SOH_DIORAMA_ATTRIBUTES];
++    for (int index = 0; index < 3; index++) {
++        const SohDioramaCorner& corner = sSohDioramaCorners[indices[index]];
++        if (!corner.onBoard) {
++            return true;
++        }
++        const LoadedVertex& vertex = mRsp->loaded_vertices[indices[index]];
++        const float attributes[SOH_DIORAMA_ATTRIBUTES] = {
++            corner.world[0], corner.world[1], corner.world[2], vertex.x,
++            vertex.y,        vertex.z,        vertex.w,        vertex.u,
++            vertex.v,        (float)vertex.color.r, (float)vertex.color.g, (float)vertex.color.b,
++            (float)vertex.color.a,
++        };
++        memcpy(corners[index], attributes, sizeof(attributes));
++    }
++
++    float triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
++    int triangleCount = 0;
++    const int result = SohDiorama_DrawTriangle(gSohVRPairSlot, sSohDioramaInRoom, corners, triangles, &triangleCount);
++    if (result == SOH_DIORAMA_UNCHANGED) {
++        return false;
++    }
++    // The pieces go through the slots kept for rectangles, which are not drawn here.
++    sSohDioramaEmitting = true;
++    for (int triangle = 0; triangle < triangleCount; triangle++) {
++        for (int index = 0; index < 3; index++) {
++            const float* piece = triangles[triangle][index];
++            LoadedVertex& vertex = mRsp->loaded_vertices[MAX_VERTICES + index];
++            vertex.x = piece[SOH_DIORAMA_CLIP];
++            vertex.y = piece[SOH_DIORAMA_CLIP + 1];
++            vertex.z = piece[SOH_DIORAMA_CLIP + 2];
++            vertex.w = piece[SOH_DIORAMA_CLIP + 3];
++            vertex.u = piece[SOH_DIORAMA_TEXTURE];
++            vertex.v = piece[SOH_DIORAMA_TEXTURE + 1];
++            vertex.color.r = (uint8_t)piece[SOH_DIORAMA_COLOR];
++            vertex.color.g = (uint8_t)piece[SOH_DIORAMA_COLOR + 1];
++            vertex.color.b = (uint8_t)piece[SOH_DIORAMA_COLOR + 2];
++            vertex.color.a = (uint8_t)piece[SOH_DIORAMA_COLOR + 3];
++            vertex.clip_rej = 0;
++        }
++        GfxSpTri1(MAX_VERTICES, MAX_VERTICES + 1, MAX_VERTICES + 2, false);
++    }
++    sSohDioramaEmitting = false;
++    return true;
++}
++#endif
++
+ void Interpreter::CalculateNormalDir(const F3DLight_t* light, float coeffs[3]) {
+     float light_dir[3] = { light->dir[0] / 127.0f, light->dir[1] / 127.0f, light->dir[2] / 127.0f };
+ 
+@@ -2263,6 +2361,18 @@
+         d->z = z;
+         d->w = w;
+ 
++#ifdef __IOS__
++        const bool sohOnDiorama = SohDioramaIsDrawn(); // overlay 0070
++        if (sohOnDiorama) {
++            float(*world)[4] = mRsp->modelview_matrix_stack[mRsp->modelview_matrix_stack_size - 1];
++            SohDioramaCorner& corner = sSohDioramaCorners[dest_index];
++            for (int axis = 0; axis < 3; axis++) {
++                corner.world[axis] = v->ob[0] * world[0][axis] + v->ob[1] * world[1][axis] +
++                                     v->ob[2] * world[2][axis] + world[3][axis];
++            }
++            corner.onBoard = SohDioramaIsWorldProjection(mRsp->P_matrix);
++        }
++#endif
+         if (mRsp->geometry_mode & G_FOG) {
+             if (fabsf(w) < 0.001f) {
+                 // To avoid division by zero
+@@ -2280,6 +2390,11 @@
+         } else {
+             d->color.a = v->cn[3];
+         }
++#ifdef __IOS__
++        if (sohOnDiorama && (mRsp->geometry_mode & G_FOG)) { // overlay 0070
++            d->color.a = SohDioramaFogAtLink(mRsp->P_matrix, mRsp->fog_mul, mRsp->fog_offset);
++        }
++#endif
+     }
+ }
+ 
+@@ -2305,6 +2420,12 @@
+ 
+     // if (rand()%2) return;
+ 
++#ifdef __IOS__
++    const uint8_t sohIndices[3] = { vtx1_idx, vtx2_idx, vtx3_idx }; // overlay 0070
++    if (SohDioramaDrawTriangle(sohIndices, is_rect)) {
++        return;
++    }
++#endif
+     if (v1->clip_rej & v2->clip_rej & v3->clip_rej) {
+         // The whole triangle lies outside the visible area
+         return;
+@@ -3884,7 +4005,15 @@
+         } else {
+             g_exec_stack.closeDisp();
+         }
++    }
++#ifdef __IOS__
++    // SOH_IOS (overlay 0070): the room's geometry begins and ends (overlay 0072).
++    if (p == 0x5C) {
++        sSohDioramaInRoom = true;
++    } else if (p == 0x5D) {
++        sSohDioramaInRoom = false;
+     }
++#endif
+     return false;
+ }
+ 
+@@ -5759,6 +5888,12 @@
+     mRenderingState.viewport = {};
+     mRenderingState.scissor = {};
+ 
++#ifdef __IOS__
++    sSohDioramaInRoom = false; // overlay 0070
++    if (sSoh3DEye == 1 && SohDioramaIsDrawn()) {
++        SohDiorama_BeginPass();
++    }
++#endif
+     auto dbg = mGfxDebugger;
+     g_exec_stack.start((F3DGfx*)commands);
+     while (!g_exec_stack.cmd_stack.empty()) {
+--- a/soh/CMakeLists.txt
++++ b/soh/CMakeLists.txt
+@@ -310,6 +310,19 @@
+ use_props(${PROJECT_NAME} "${CMAKE_CONFIGURATION_TYPES}" "${DEFAULT_CXX_PROPS}")
+ endif()
+ 
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    # Overlay 0070: the tabletop diorama's maths, shared by the shell, the game
++    # and the Fast3D interpreter.
++    target_sources(${PROJECT_NAME} PRIVATE "${SOH_IOS_SHELL_DIR}/SohDiorama.c"
++        "${SOH_IOS_SHELL_DIR}/SohDioramaPlayer.c"
++        "${SOH_IOS_SHELL_DIR}/SohDioramaRenderer.m" "${SOH_IOS_SHELL_DIR}/SohDioramaPreview.m"
++        "${SOH_IOS_SHELL_DIR}/SohDioramaPreviewWarp.c")
++    if(SOH_VISIONOS)
++        target_sources(${PROJECT_NAME} PRIVATE "${SOH_IOS_SHELL_DIR}/SohDioramaImmersive.m")
++    endif()
++    target_include_directories(libultraship PRIVATE "${SOH_IOS_SHELL_DIR}")
++endif()
++
+ set(ROOT_NAMESPACE soh)
+ 
+ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")

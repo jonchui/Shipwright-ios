@@ -1,0 +1,62 @@
+Overlay patch 0071: THE TABLETOP DIORAMA, actors.
+
+WHY. Actor_DrawAll hides, and Actor_UpdateAll freezes, the actors outside the
+game camera's view (Actor_CullingCheck, or Ship_CalcShouldDrawAndUpdate with its
+enhancements). The board is seen from another side, where they would be missing.
+
+WHAT. While the diorama is shown, an actor on the board or near its edge counts
+as inside the culling volume, whatever the camera sees, and can be Z-targeted.
+Actors farther away are culled as ever, so the cost stays that of one board.
+ACTOR_EN_VIEWER is left alone: it hides by being culled. gSohDioramaCullingOn
+brings the camera's culling back, for comparing.
+
+--- a/soh/src/code/z_actor.c
++++ b/soh/src/code/z_actor.c
+@@ -3518,6 +3518,23 @@
+ }
+ // #endregion
+ 
++#ifdef __IOS__
++/* SOH_IOS (overlay 0071): the diorama shows the actors near Link from a side the
++ * game's camera may not see, so on the board that camera culls nothing. Drawn
++ * actors also keep updating: a frozen enemy in plain view would be wrong.
++ * EN_VIEWER is a cutscene actor that hides by being culled. */
++#include "SohDiorama.h"
++extern volatile int gSohVRFlatLatch;
++
++static s32 Actor_IsShownOnDiorama(Actor* actor) {
++    if ((gSohDioramaMode == 0) || (gSohDioramaCullingOn != 0) || (gSohVRFlatLatch != 0) ||
++        (actor->id == ACTOR_EN_VIEWER)) {
++        return false;
++    }
++    return SohDiorama_IsOnBoard(actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
++}
++#endif
++
+ void Actor_DrawAll(PlayState* play, ActorContext* actorCtx) {
+     s32 invisibleActorCounter;
+     Actor* invisibleActors[INVISIBLE_ACTOR_MAX];
+@@ -3576,6 +3593,11 @@
+                 }
+             }
+ 
++#ifdef __IOS__
++            if (Actor_IsShownOnDiorama(actor)) { /* overlay 0071 */
++                actor->flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
++            }
++#endif
+             actor->isDrawn = false;
+ 
+             if ((HREG(64) != 1) || ((HREG(65) != -1) && (HREG(65) != HREG(66))) || (HREG(71) == 0)) {
+@@ -4022,6 +4044,11 @@
+     s16 sp1E;
+     s16 sp1C;
+ 
++#ifdef __IOS__
++    if (Actor_IsShownOnDiorama(actor)) { /* overlay 0071: Z-targeting reaches it */
++        return true;
++    }
++#endif
+     Actor_GetScreenPos(play, actor, &sp1E, &sp1C);
+ 
+     return (sp1E > -20) && (sp1E < 340) && (sp1C > -160) && (sp1C < 400);

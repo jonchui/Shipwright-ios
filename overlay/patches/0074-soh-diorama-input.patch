@@ -1,0 +1,72 @@
+Overlay patch 0074: THE TABLETOP DIORAMA, the gamepad.
+
+WHY. Stick directions are relative to the game's camera, which the user does not
+see: up would send Link any way across the board. And VR gives the right stick
+and the D-pad other jobs (0039), in between GameState_ReqPadData and
+GameState_Update, which make no sense on a board.
+
+WHAT. While the diorama is shown, Camera_GetInputDirYaw returns the direction in
+which the user sees the board, and GameState_Update puts back the gamepad input
+as GameState_ReqPadData read it. On the flat panel (menus, painted rooms) the
+stick follows the game's camera, whose picture is what is shown there.
+
+--- a/soh/src/code/game.c
++++ b/soh/src/code/game.c
+@@ -248,9 +248,20 @@
+ }
+ 
+ void PadMgr_RequestPadData(PadMgr*, Input*, s32);
++
++#ifdef __IOS__
++/* SOH_IOS (overlay 0074): VR gives the right stick and the D-pad other jobs
++ * (overlay 0039, between the two functions below). The diorama is played like
++ * the flat game, so it gets the gamepad's own buttons back. */
++#include "SohDiorama.h"
++static Input sSohGamepadInput;
++#endif
+ 
+ void GameState_ReqPadData(GameState* gameState) {
+     PadMgr_RequestPadData(&gPadMgr, &gameState->input[0], 1);
++#ifdef __IOS__
++    sSohGamepadInput = gameState->input[0];
++#endif
+ }
+ 
+ // Framebuffer for the Link preview on the pause menu equipment sub-screen
+@@ -259,6 +270,11 @@
+ void GameState_Update(GameState* gameState) {
+     GraphicsContext* gfxCtx = gameState->gfxCtx;
+ 
++#ifdef __IOS__
++    if (gSohDioramaMode != 0) {
++        gameState->input[0] = sSohGamepadInput; /* overlay 0074 */
++    }
++#endif
+     if (gPauseLinkFrameBuffer == -1) {
+         gPauseLinkFrameBuffer = gfx_create_framebuffer(PAUSE_EQUIP_PLAYER_WIDTH, PAUSE_EQUIP_PLAYER_HEIGHT,
+                                                        PAUSE_EQUIP_PLAYER_WIDTH, PAUSE_EQUIP_PLAYER_HEIGHT, true, true);
+--- a/soh/src/code/z_camera.c
++++ b/soh/src/code/z_camera.c
+@@ -8148,10 +8148,22 @@
+     Camera_GetInputDir(&dir, camera);
+     return dir.x;
+ }
++
++#ifdef __IOS__
++/* SOH_IOS (overlay 0074): on the diorama, pushing the stick up sends Link away
++ * from the person looking at the board, wherever they stand around it. */
++#include "SohDiorama.h"
++extern volatile int gSohVRFlatLatch;
++#endif
+ 
+ s16 Camera_GetInputDirYaw(Camera* camera) {
+     Vec3s dir;
+ 
++#ifdef __IOS__
++    if ((gSohDioramaMode != 0) && (gSohDioramaViewValid != 0) && (gSohVRFlatLatch == 0)) {
++        return SohDiorama_BinaryAngle(gSohDioramaViewHeading);
++    }
++#endif
+     Camera_GetInputDir(&dir, camera);
+     return dir.y;
+ }

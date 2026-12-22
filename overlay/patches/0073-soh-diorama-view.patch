@@ -1,0 +1,120 @@
+Overlay patch 0073: THE TABLETOP DIORAMA, what depends on the point of view.
+
+WHAT. While the diorama is shown:
+  * Play_Draw reports Link, the area and the camera's heading to the board;
+  * VR's first person (0041) stays off: the board is seen from outside;
+  * billboards (trees, flames, sparkles) turn to the board's viewer instead of
+    the game's camera, by replacing the rotation in billboardMtxF;
+  * rain and lens flares are not drawn. They are placed just in front of the
+    game's camera, which on the board is a spot in mid-air.
+The sky needs nothing here: 0070 leaves it out.
+
+--- a/soh/src/code/z_kankyo.c
++++ b/soh/src/code/z_kankyo.c
+@@ -9,6 +9,12 @@
+ #include "soh/Enhancements/savestate_serialize.h"
+ #include "soh/Enhancements/game-interactor/GameInteractor_Hooks.h"
+ #include <libultraship/bridge/consolevariablebridge.h>
++
++#ifdef __IOS__
++/* SOH_IOS (overlay 0073): rain and lens flares are drawn just in front of the
++ * game's camera, which on the diorama's board is a spot in mid-air. */
++#include "SohDiorama.h"
++#endif
+ 
+ typedef enum {
+     /* 0 */ LENS_FLARE_CIRCLE0,
+@@ -1506,6 +1512,11 @@
+         LENS_FLARE_CIRCLE1, LENS_FLARE_CIRCLE1, LENS_FLARE_CIRCLE1, LENS_FLARE_CIRCLE1, LENS_FLARE_CIRCLE1,
+     };
+ 
++#ifdef __IOS__
++    if (gSohDioramaMode != 0) {
++        return;
++    }
++#endif
+     OPEN_DISPS(gfxCtx);
+ 
+     dist = Math3D_Vec3f_DistXYZ(&pos, &view->eye) / 12.0f;
+@@ -1685,6 +1696,11 @@
+     Vec3f windDirection = { 0.0f, 0.0f, 0.0f };
+     Player* player = GET_PLAYER(play);
+ 
++#ifdef __IOS__
++    if (gSohDioramaMode != 0) {
++        return;
++    }
++#endif
+     if (!(play->cameraPtrs[0]->unk_14C & 0x100) && (play->envCtx.unk_EE[2] == 0)) {
+         OPEN_DISPS(gfxCtx);
+ 
+--- a/soh/src/code/z_play.c
++++ b/soh/src/code/z_play.c
+@@ -46,6 +46,47 @@
+         }                                               \
+     } while (0)
+ 
++#ifdef __IOS__
++/* SOH_IOS (overlay 0073): the diorama's needs of a game tick. */
++#include "SohDiorama.h"
++extern volatile int gSohVRFpActive;
++
++/* Reports Link and the camera to the board, which follows them, and turns off
++ * VR's first person: the board is seen from outside. */
++static void Play_UpdateDiorama(PlayState* play) {
++    Player* player = GET_PLAYER(play);
++    Camera* camera = GET_ACTIVE_CAM(play);
++
++    if (gSohDioramaMode == 0) {
++        return;
++    }
++    gSohVRFpActive = 0;
++    if ((player == NULL) || (camera == NULL)) {
++        SohDiorama_ReportNoLink();
++        return;
++    }
++    SohDiorama_ReportLink(play->sceneNum, play->roomCtx.curRoom.num, player->actor.world.pos.x,
++                          player->actor.world.pos.y, player->actor.world.pos.z, camera->eye.x, camera->eye.z);
++}
++
++/* Billboards (trees, flames, sparkles) face the board's viewer rather than the
++ * game's camera. */
++static void Play_FaceDioramaViewer(MtxF* billboard) {
++    float axes[3][3];
++    s32 row;
++    s32 column;
++
++    if ((gSohDioramaMode == 0) || !SohDiorama_BillboardAxes(axes)) {
++        return;
++    }
++    for (row = 0; row < 3; row++) {
++        for (column = 0; column < 3; column++) {
++            billboard->mf[row][column] = axes[row][column];
++        }
++    }
++}
++#endif
++
+ void enableBetaQuest();
+ void disableBetaQuest();
+ 
+@@ -1432,6 +1473,9 @@
+     gSegments[5] = VIRTUAL_TO_PHYSICAL(play->objectCtx.status[play->objectCtx.subKeepIndex].segment);
+     gSegments[2] = VIRTUAL_TO_PHYSICAL(play->sceneSegment);
+ 
++#ifdef __IOS__
++    Play_UpdateDiorama(play); /* overlay 0073 */
++#endif
+     gSPSegment(POLY_OPA_DISP++, 0x00, NULL);
+     gSPSegment(POLY_XLU_DISP++, 0x00, NULL);
+     gSPSegment(OVERLAY_DISP++, 0x00, NULL);
+@@ -1481,6 +1525,9 @@
+             play->billboardMtxF.mf[3][0] = play->billboardMtxF.mf[3][1] = play->billboardMtxF.mf[3][2] = 0.0f;
+         // This transpose is where the viewing matrix is properly converted into a billboard matrix
+         Matrix_Transpose(&play->billboardMtxF);
++#ifdef __IOS__
++        Play_FaceDioramaViewer(&play->billboardMtxF); /* overlay 0073 */
++#endif
+         play->billboardMtx =
+             Matrix_MtxFToMtx(MATRIX_CHECKFLOATS(&play->billboardMtxF), Graph_Alloc(gfxCtx, sizeof(Mtx)));
+ 

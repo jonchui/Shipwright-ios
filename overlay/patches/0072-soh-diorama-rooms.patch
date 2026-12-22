@@ -1,0 +1,84 @@
+Overlay patch 0072: THE TABLETOP DIORAMA, rooms.
+
+WHY. A room of type 2 is drawn in pieces sorted by depth, and func_80095D04
+drops the pieces behind the game's camera or past its fog. On the board they are
+all in view. Types 0 and 1 drop nothing (type 1, the painted backgrounds, is
+shown on the flat panel by 0039's latch).
+
+WHAT. While the diorama is shown, a dropped piece's depth is brought to the near
+or far end of the range that is kept. Room_Draw puts the no-op tags 0x5C and
+0x5D around the room, so that 0070 knows what to measure and to cut away.
+
+--- a/soh/src/code/z_room.c
++++ b/soh/src/code/z_room.c
+@@ -82,9 +82,39 @@
+ 
+         polygonDlist++;
+     }
++
++    CLOSE_DISPS(play->state.gfxCtx);
++}
++
++#ifdef __IOS__
++/* SOH_IOS (overlay 0072): the diorama. Pieces of a sorted room are dropped when
++ * they are behind the game's camera or past its fog; on the board they are all
++ * in view, so their depth is brought into the range that is kept. */
++#include "SohDiorama.h"
++extern volatile int gSohVRFlatLatch;
++
++static s32 Room_IsShownOnDiorama(void) {
++    return (gSohDioramaMode != 0) && (gSohVRFlatLatch == 0);
++}
++
++static f32 Room_DioramaPieceDepth(f32 depth, f32 radius, f32 fogFar) {
++    if (depth <= -radius) {
++        return 1.0f - radius;
++    }
++    if (depth - radius >= fogFar) {
++        return fogFar + radius - 1.0f;
++    }
++    return depth;
++}
+ 
++/* Tells the interpreter (overlay 0070) where the room's geometry begins and ends. */
++static void Room_MarkForDiorama(PlayState* play, u32 marker) {
++    OPEN_DISPS(play->state.gfxCtx);
++    gDPNoOpTag3(POLY_OPA_DISP++, marker, 0, 0);
++    gDPNoOpTag3(POLY_XLU_DISP++, marker, 0, 0);
+     CLOSE_DISPS(play->state.gfxCtx);
+ }
++#endif
+ 
+ #define SHAPE_SORT_MAX 64
+ 
+@@ -141,6 +171,11 @@
+         sp90.y = polygonDlist->pos.y;
+         sp90.z = polygonDlist->pos.z;
+         SkinMatrix_Vec3fMtxFMultXYZW(&play->viewProjectionMtxF, &sp90, &sp84, &sp80);
++#ifdef __IOS__
++        if (Room_IsShownOnDiorama() && (gSohDioramaCullingOn == 0)) { /* overlay 0072 */
++            sp84.z = Room_DioramaPieceDepth(sp84.z, polygonDlist->unk_06, play->lightCtx.fogFar);
++        }
++#endif
+         if (-(f32)polygonDlist->unk_06 < sp84.z) {
+             temp_f2 = sp84.z - polygonDlist->unk_06;
+             if (temp_f2 < play->lightCtx.fogFar) {
+@@ -635,7 +670,18 @@
+     if (room->segment != NULL) {
+         gSegments[3] = VIRTUAL_TO_PHYSICAL(room->segment);
+         assert(room->meshHeader->base.type < ARRAY_COUNTU(sRoomDrawHandlers));
++#ifdef __IOS__
++        s32 sohOnDiorama = Room_IsShownOnDiorama(); /* overlay 0072 */
++        if (sohOnDiorama) {
++            Room_MarkForDiorama(play, 0x5C);
++        }
++#endif
+         sRoomDrawHandlers[room->meshHeader->base.type](play, room, flags);
++#ifdef __IOS__
++        if (sohOnDiorama) {
++            Room_MarkForDiorama(play, 0x5D);
++        }
++#endif
+     }
+ }
+ 
