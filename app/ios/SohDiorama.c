@@ -15,6 +15,21 @@ static const float kInitialDrop = 0.45f;     // eyes down to the base's top
 static const float kMinWidth = 0.3f;
 static const float kMaxWidth = 2.4f;
 
+// The zoom steps: how far the board reaches on each side of Link, and its width.
+static const struct {
+    float reach; // game units
+    float width; // metres
+} kZooms[SOH_DIORAMA_ZOOM_COUNT] = {
+    [SOH_DIORAMA_ZOOM_CLOSE] = { 350.0f, 0.8f },
+    [SOH_DIORAMA_ZOOM_WIDE] = { 600.0f, 0.8f },
+    [SOH_DIORAMA_ZOOM_FAR] = { 1200.0f, 1.2f },
+    [SOH_DIORAMA_ZOOM_WHOLE] = { INFINITY, 1.6f },
+};
+static const float kUnmeasuredReach = 600.0f; // until the room's size is known
+static const float kSmallMapHalf = 1200.0f;   // an area no larger is a room, not a map
+static const float kMetresPerUnit = 0.8f / 1200.0f; // the scale larger boards keep, while they may grow
+static const float kLowerPerMetre = 0.25f;    // how much lower a board stands for each metre it is wider
+
 // The panel, metres: this far beyond the board's edge and above its base.
 static const float kPanelGap = 0.12f;
 static const float kPanelRise = 0.03f; // above what the board shows
@@ -29,6 +44,10 @@ static const float kSideSetBack = 2e-6f; // of depth, for each unit a cut side i
 static const float kReachBelowLink = 600.0f;
 static const float kFloorAboveBase = 12.0f; // room for what sags below a floor, such as a web over a hole
 static const float kGroundStep = 50.0f;  // the height of one level of ground
+static const float kWholeGroundStep = 200.0f; // and when the whole room is shown
+static const float kWholeGroundShare = 0.06f;
+static const float kSpreadStep = 200.0f;  // one bin along x or z
+static const float kSpreadTrim = 0.004f;  // of the ground, left out at each end
 static const float kGroundShare = 0.015f; // of all ground, for a level to count
 static const float kBoardMargin = 200.0f; // actors this near the edge stay awake
 
@@ -54,7 +73,8 @@ static const float kSteadySpeed = 0.15f; // metres per second
 
 volatile int gSohDioramaMode = 0;
 volatile int gSohDioramaCullingOn = 0;
-volatile float gSohDioramaReach = 600.0f;
+volatile int gSohDioramaZoom = SOH_DIORAMA_ZOOM_WHOLE;
+volatile float gSohDioramaReach = INFINITY;
 volatile int gSohDioramaCutawayOn = 1;
 volatile int gSohDioramaViewValid = 0;
 volatile float gSohDioramaViewHeading = 0.0f;
@@ -160,6 +180,27 @@ SohVector3 SohDiorama_BoardSize(SohDioramaPlacement placement, SohDioramaRegion 
     return Vector(2.0f * region.halfX * scale, region.height * scale, 2.0f * region.halfZ * scale);
 }
 
+void SohDiorama_SetZoom(SohDioramaZoom zoom) {
+    gSohDioramaReach = kZooms[zoom].reach;
+    gSohDioramaZoom = zoom;
+}
+
+float SohDiorama_ViewWidth(SohDioramaZoom zoom, SohDioramaRegion region) {
+    float width = 2.0f * fmaxf(region.halfX, region.halfZ) * kMetresPerUnit;
+    return Clamp(width, kInitialWidth, kZooms[zoom].width);
+}
+
+SohDioramaPlacement SohDiorama_ResizeBoard(SohDioramaPlacement placement, SohVector3 eyes, float width) {
+    float newWidth = Clamp(width, kMinWidth, kMaxWidth);
+    SohVector3 away = Normalize(Vector(placement.center.x - eyes.x, 0.0f, placement.center.z - eyes.z),
+                                Vector(0.0f, 0.0f, 0.0f));
+    float growth = newWidth - placement.width;
+    placement.center = Add(placement.center, Scale(away, growth * 0.5f));
+    placement.center.y -= growth * kLowerPerMetre;
+    placement.width = newWidth;
+    return placement;
+}
+
 float SohDiorama_HalfExtent(float extent, float longerExtent, float reach) {
     int isShownWhole = longerExtent * 0.5f <= reach * kWholeRoomReach;
     float half = isShownWhole ? extent * 0.5f : fminf(extent * 0.5f, reach);
@@ -173,10 +214,8 @@ float SohDiorama_FollowAxis(float link, float roomMin, float roomMax, float half
     return Clamp(link, roomMin + halfSide, roomMax - halfSide);
 }
 
-void SohDiorama_AddGround(SohDioramaGround* ground, float linkHeight, float height, float area) {
-    int level = (int)floorf((height - linkHeight) / kGroundStep) + SOH_DIORAMA_GROUND_LEVELS / 2;
-    if (level < 0 || level >= SOH_DIORAMA_GROUND_LEVELS || area <= 0.0f ||
-        height < linkHeight - kReachBelowLink) {
+static void AddGroundAtLevel(SohDioramaGround* ground, int level, float height, float area) {
+    if (level < 0 || level >= SOH_DIORAMA_GROUND_LEVELS || area <= 0.0f) {
         return;
     }
     if (ground->areas[level] == 0.0f || height < ground->lowest[level]) {
@@ -185,40 +224,108 @@ void SohDiorama_AddGround(SohDioramaGround* ground, float linkHeight, float heig
     ground->areas[level] += area;
 }
 
-float SohDiorama_GroundHeight(const SohDioramaGround* ground, float linkHeight) {
+void SohDiorama_AddGround(SohDioramaGround* ground, float linkHeight, float height, float area) {
+    if (height < linkHeight - kReachBelowLink) {
+        return;
+    }
+    int level = (int)floorf((height - linkHeight) / kGroundStep) + SOH_DIORAMA_GROUND_LEVELS / 2;
+    AddGroundAtLevel(ground, level, height, area);
+}
+
+// Counts ground wherever Link is, so that the whole room does not rise and sink.
+static void AddWholeGround(SohDioramaGround* ground, float height, float area) {
+    AddGroundAtLevel(ground, (int)floorf(height / kWholeGroundStep) + SOH_DIORAMA_GROUND_LEVELS / 2, height, area);
+}
+
+void SohDiorama_AddSpread(SohDioramaSpread* spread, float low, float high, float area) {
+    const int last = SOH_DIORAMA_SPREAD_BINS - 1, middle = SOH_DIORAMA_SPREAD_BINS / 2;
+    int from = (int)Clamp(floorf(low / kSpreadStep) + middle, 0.0f, last);
+    int to = (int)Clamp(floorf(high / kSpreadStep) + middle, 0.0f, last);
+    for (int bin = from; bin <= to; bin++) {
+        spread->areas[bin] += area / (float)(to - from + 1);
+    }
+}
+
+int SohDiorama_SpreadExtent(const SohDioramaSpread* spread, float* low, float* high) {
+    float total = 0.0f;
+    for (int bin = 0; bin < SOH_DIORAMA_SPREAD_BINS; bin++) {
+        total += spread->areas[bin];
+    }
+    if (total <= 0.0f) {
+        return 0;
+    }
+    int first = 0, last = SOH_DIORAMA_SPREAD_BINS - 1;
+    for (float sum = spread->areas[first]; sum <= total * kSpreadTrim; sum += spread->areas[first]) {
+        first++;
+    }
+    for (float sum = spread->areas[last]; sum <= total * kSpreadTrim; sum += spread->areas[last]) {
+        last--;
+    }
+    *low = (float)(first - 1 - SOH_DIORAMA_SPREAD_BINS / 2) * kSpreadStep;
+    *high = (float)(last + 2 - SOH_DIORAMA_SPREAD_BINS / 2) * kSpreadStep;
+    return 1;
+}
+
+// The lowest level holding more than `share` of the ground, or `fallback`.
+static float LowestLevel(const SohDioramaGround* ground, float share, float fallback) {
     float total = 0.0f;
     for (int level = 0; level < SOH_DIORAMA_GROUND_LEVELS; level++) {
         total += ground->areas[level];
     }
     for (int level = 0; level < SOH_DIORAMA_GROUND_LEVELS; level++) {
-        if (ground->areas[level] > total * kGroundShare) {
+        if (ground->areas[level] > total * share) {
             return ground->lowest[level];
         }
     }
-    return linkHeight;
+    return fallback;
+}
+
+float SohDiorama_GroundHeight(const SohDioramaGround* ground, float linkHeight) {
+    return LowestLevel(ground, kGroundShare, linkHeight);
 }
 
 float SohDiorama_BaseHeight(float linkHeight, float floorHeight) {
     return Clamp(floorHeight, linkHeight - kReachBelowLink, linkHeight) - kFloorAboveBase;
 }
 
+// The base's height when the whole room is shown. A shaft deeper than the room
+// is wide is cut off, or it would lift everything far off the table.
+static float WholeBaseHeight(const SohDioramaArea* area, float longerHalf) {
+    float reachBelow = fmaxf(kReachBelowLink, longerHalf);
+    return Clamp(area->wholeFloorHeight, area->link.y - reachBelow, area->link.y) - kFloorAboveBase;
+}
+
 SohDioramaRegion SohDiorama_FollowRegion(SohDioramaRegion region, const SohDioramaArea* area, float seconds,
                                          int snap) {
+    SohVector3 low = area->roomMin, high = area->roomMax;
+    int isMap = fmaxf(high.x - low.x, high.z - low.z) * 0.5f > kSmallMapHalf;
+    int showsWhole = area->measured && isMap && isinf(gSohDioramaReach);
+    if (showsWhole) { // always with Link on it
+        low.x = fminf(area->mapMin.x, area->link.x);
+        low.z = fminf(area->mapMin.z, area->link.z);
+        high.x = fmaxf(area->mapMax.x, area->link.x);
+        high.z = fmaxf(area->mapMax.z, area->link.z);
+    }
     SohDioramaRegion wanted;
     if (area->measured) {
-        float extentX = area->roomMax.x - area->roomMin.x, extentZ = area->roomMax.z - area->roomMin.z;
+        float extentX = high.x - low.x, extentZ = high.z - low.z;
         float longer = fmaxf(extentX, extentZ);
         wanted.halfX = SohDiorama_HalfExtent(extentX, longer, gSohDioramaReach);
         wanted.halfZ = SohDiorama_HalfExtent(extentZ, longer, gSohDioramaReach);
-        wanted.center.x = SohDiorama_FollowAxis(area->link.x, area->roomMin.x, area->roomMax.x, wanted.halfX);
+        wanted.center.x = SohDiorama_FollowAxis(area->link.x, low.x, high.x, wanted.halfX);
         wanted.center.y = SohDiorama_BaseHeight(area->link.y, area->floorHeight);
-        wanted.center.z = SohDiorama_FollowAxis(area->link.z, area->roomMin.z, area->roomMax.z, wanted.halfZ);
+        wanted.center.z = SohDiorama_FollowAxis(area->link.z, low.z, high.z, wanted.halfZ);
     } else {
-        wanted.halfX = wanted.halfZ = gSohDioramaReach;
+        wanted.halfX = wanted.halfZ = fminf(gSohDioramaReach, kUnmeasuredReach);
         wanted.center = area->link;
     }
-    wanted.height = fmaxf(fmaxf(wanted.halfX, wanted.halfZ) * kHeightShare,
-                          area->link.y + kReachAboveLink - wanted.center.y);
+    float longerHalf = fmaxf(wanted.halfX, wanted.halfZ);
+    float height = longerHalf * kHeightShare;
+    if (showsWhole) {
+        wanted.center.y = WholeBaseHeight(area, longerHalf);
+        height = fminf(height, area->roomMax.y - wanted.center.y); // keeps the panel low over flat land
+    }
+    wanted.height = fmaxf(height, area->link.y + kReachAboveLink - wanted.center.y);
     if (snap || region.halfX <= 0.0f) {
         return wanted;
     }
@@ -717,16 +824,40 @@ static struct {
     int any;
     SohVector3 low, high;
     SohDioramaGround ground;
+    SohDioramaGround wholeGround;
+    SohDioramaSpread spreadX, spreadZ;
 } sMeasure;
+
+// The measured room, less what stands far outside its ground.
+static void PublishMap(SohDioramaArea* area) {
+    area->wholeFloorHeight = LowestLevel(&sMeasure.wholeGround, kWholeGroundShare, area->link.y);
+    SohVector3 low = area->roomMin, high = area->roomMax;
+    if (SohDiorama_SpreadExtent(&sMeasure.spreadX, &low.x, &high.x) &&
+        SohDiorama_SpreadExtent(&sMeasure.spreadZ, &low.z, &high.z)) {
+        low.x = fmaxf(low.x, area->roomMin.x);
+        low.z = fmaxf(low.z, area->roomMin.z);
+        high.x = fminf(high.x, area->roomMax.x);
+        high.z = fminf(high.z, area->roomMax.z);
+    }
+    area->mapMin = low;
+    area->mapMax = high;
+}
 
 void SohDiorama_BeginPass(void) {
     if (sMeasure.any) {
         gSohDioramaArea.roomMin = sMeasure.low;
         gSohDioramaArea.roomMax = sMeasure.high;
         gSohDioramaArea.floorHeight = SohDiorama_GroundHeight(&sMeasure.ground, gSohDioramaArea.link.y);
+        PublishMap(&gSohDioramaArea);
         gSohDioramaArea.measured = 1;
     }
     memset(&sMeasure, 0, sizeof(sMeasure));
+}
+
+// The size of a triangle seen from above, and its lowest corner.
+static float LevelArea(SohVector3 a, SohVector3 b, SohVector3 c, float* lowest) {
+    *lowest = fminf(a.y, fminf(b.y, c.y));
+    return fabsf(Cross(Subtract(b, a), Subtract(c, a)).y) * 0.5f;
 }
 
 static void MeasureTriangle(const SohDioramaFrame* frame, const float corners[3][SOH_DIORAMA_ATTRIBUTES]) {
@@ -744,13 +875,21 @@ static void MeasureTriangle(const SohDioramaFrame* frame, const float corners[3]
     if (!IsGround(corners)) {
         return;
     }
-    // Only the part over the board counts for the ground.
+    float lowest;
+    float levelArea = LevelArea(WorldOf(corners[0]), WorldOf(corners[1]), WorldOf(corners[2]), &lowest);
+    AddWholeGround(&sMeasure.wholeGround, lowest, levelArea);
+    const float* a = corners[0];
+    const float* b = corners[1];
+    const float* c = corners[2];
+    SohDiorama_AddSpread(&sMeasure.spreadX, fminf(a[0], fminf(b[0], c[0])), fmaxf(a[0], fmaxf(b[0], c[0])), levelArea);
+    SohDiorama_AddSpread(&sMeasure.spreadZ, fminf(a[2], fminf(b[2], c[2])), fmaxf(a[2], fmaxf(b[2], c[2])), levelArea);
+    // Only the part over the board counts for the ground near Link.
     Polygon shown = ClipToSides(frame, TriangleOf(corners));
     for (int corner = 2; corner < shown.count; corner++) {
         SohVector3 a = WorldOf(shown.corners[0]), b = WorldOf(shown.corners[corner - 1]);
         SohVector3 c = WorldOf(shown.corners[corner]);
-        SohVector3 cross = Cross(Subtract(b, a), Subtract(c, a));
-        SohDiorama_AddGround(&sMeasure.ground, frame->link.y, fminf(a.y, fminf(b.y, c.y)), fabsf(cross.y) * 0.5f);
+        levelArea = LevelArea(a, b, c, &lowest);
+        SohDiorama_AddGround(&sMeasure.ground, frame->link.y, lowest, levelArea);
     }
 }
 

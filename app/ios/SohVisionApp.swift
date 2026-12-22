@@ -773,7 +773,8 @@ struct SohDioramaHelpView: View {
             Section("Diorama") {
                 Label("Look at the board, pinch and drag to move it", systemImage: "hand.pinch")
                 Label("Pinch with both hands to turn and scale it", systemImage: "arrow.up.left.and.arrow.down.right")
-                Label("Reset puts it back in front of you", systemImage: "arrow.counterclockwise")
+                Label("Zoom, or L3, steps between close, wide, far and the whole map", systemImage: "plus.magnifyingglass")
+                Label("Reset, or R3, puts it back in front of you", systemImage: "arrow.counterclockwise")
                 Label("Up on the stick moves away from you", systemImage: "gamecontroller")
             }
         }
@@ -923,6 +924,8 @@ struct SohControlsGuide: View {
         Control(gamepad: "Right stick left, down, right", nintendo: "C buttons (yellow)", use: "Use the item set there"),
         Control(gamepad: "Right stick up", nintendo: "C up", use: "Look around, or talk to Navi"),
         Control(gamepad: "L1", nintendo: "L", use: "Show or hide the map"),
+        Control(gamepad: "L3 (press the left stick)", nintendo: "Diorama only", use: "Zoom: close, wide, far, whole map"),
+        Control(gamepad: "R3 (press the right stick)", nintendo: "Diorama only", use: "Put the board back in front of you"),
         Control(gamepad: "Options", nintendo: "Start", use: "Pause: map, items, equipment. L2 and R2 change page"),
     ]
 
@@ -985,6 +988,7 @@ struct SohRootView: View {
                     // are never open at the same time.
                     if model.immersive {
                         if SohDiorama_IsActive() != 0 {
+                            Button("Zoom", systemImage: "plus.magnifyingglass") { SohDiorama_StepZoom() }
                             Button("Reset", systemImage: "arrow.counterclockwise") { SohDiorama_Reset() }
                         }
                         Button("Exit") {

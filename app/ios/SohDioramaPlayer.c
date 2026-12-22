@@ -1,6 +1,7 @@
 // SohDioramaPlayer.c -- see SohDioramaPlayer.h.
 #include "SohDioramaPlayer.h"
 
+#include <math.h>
 #include <os/lock.h>
 #include <string.h>
 
@@ -8,9 +9,18 @@ static os_unfair_lock sLock = OS_UNFAIR_LOCK_INIT;
 static SohDioramaPinch sPinches[2];
 static int sResetRequested;
 
+static const float kZoomSeconds = 0.18f; // to close about two thirds of a change of width, as the region does
+static const float kWidthReached = 0.002f; // metres
+
 void SohDiorama_Reset(void) {
     os_unfair_lock_lock(&sLock);
     sResetRequested = 1;
+    os_unfair_lock_unlock(&sLock);
+}
+
+void SohDiorama_StepZoom(void) {
+    os_unfair_lock_lock(&sLock);
+    SohDiorama_SetZoom((SohDioramaZoom)((gSohDioramaZoom + 1) % SOH_DIORAMA_ZOOM_COUNT));
     os_unfair_lock_unlock(&sLock);
 }
 
@@ -65,6 +75,34 @@ static void TakeSeat(SohDioramaPlayer* player, SohVector3 eyes, float lookHeadin
     player->board.placement = SohDiorama_InitialPlacement(eyes, lookHeading, 0.0f);
 }
 
+// Sizes the board for what it shows: at once when it is new, else gliding, and in
+// proportion to the size the player has given it.
+static void StepZoomWidth(SohDioramaPlayer* player, float seconds) {
+    if (!player->board.placed) {
+        return;
+    }
+    SohDioramaPlacement* placement = &player->board.placement;
+    float viewWidth = SohDiorama_ViewWidth((SohDioramaZoom)gSohDioramaZoom, player->board.region);
+    if (player->viewWidth <= 0.0f) {
+        *placement = SohDiorama_ResizeBoard(*placement, player->seatEyes, viewWidth);
+    } else if (viewWidth != player->viewWidth) {
+        float from = player->widthTarget > 0.0f ? player->widthTarget : placement->width;
+        player->widthTarget = from * viewWidth / player->viewWidth;
+    }
+    player->viewWidth = viewWidth;
+    if (player->widthTarget <= 0.0f) {
+        return;
+    }
+    float before = placement->width;
+    float width = before + (player->widthTarget - before) * (1.0f - expf(-seconds / kZoomSeconds));
+    *placement = SohDiorama_ResizeBoard(*placement, player->seatEyes, width);
+    int isThere = fabsf(player->widthTarget - placement->width) < kWidthReached;
+    int isAtLimit = seconds > 0.0f && placement->width == before;
+    if (isThere || isAtLimit) {
+        player->widthTarget = 0.0f;
+    }
+}
+
 void SohDiorama_StepPlayer(SohDioramaPlayer* player, const SohDioramaArea* area, SohVector3 eyes, float lookHeading,
                            float seconds) {
     SohDioramaPinch pinches[2];
@@ -93,6 +131,10 @@ void SohDiorama_StepPlayer(SohDioramaPlayer* player, const SohDioramaArea* area,
             handCount++;
         }
     }
+    if (handCount > 0) {
+        player->widthTarget = 0.0f; // the hands size it now
+    }
+    StepZoomWidth(player, seconds);
     player->board.placement =
         SohDiorama_UpdateGrab(&player->grab, player->board.placement, handCount, handIds, points);
 }

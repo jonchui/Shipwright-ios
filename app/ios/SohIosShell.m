@@ -6595,6 +6595,22 @@ static void SohIos_TraceGamepad(unsigned int buttons, int stickX, int stickY) {
 // An ordinary gamepad, read directly
 // ---------------------------------------------------------------------------
 //
+// In the diorama, as in Mario64MR: L3 steps the zoom and R3 puts the board back in front of the player.
+static void SohIos_PressDioramaSticks(BOOL zoomPressed, BOOL resetPressed) {
+    extern volatile int gSohDioramaMode;
+    extern void SohDiorama_StepZoom(void);
+    extern void SohDiorama_Reset(void);
+    static BOOL wasZoomPressed, wasResetPressed;
+    if (gSohDioramaMode != 0 && zoomPressed && !wasZoomPressed) {
+        SohDiorama_StepZoom();
+    }
+    if (gSohDioramaMode != 0 && resetPressed && !wasResetPressed) {
+        SohDiorama_Reset();
+    }
+    wasZoomPressed = zoomPressed;
+    wasResetPressed = resetPressed;
+}
+
 // Reads every ordinary gamepad from GameController and merges it into the game's input, as Mario64MR does. On the
 // headset a DualShock 4 connected but did nothing through SDL. The PS VR2 Sense pair has its own path, below.
 // Called once per input read, on the game thread (overlay 0047).
@@ -6604,6 +6620,7 @@ void SohIos_MergeGamepad(unsigned int* buttons, signed char* stickX, signed char
     if (SohIos_IsMenuOpen()) {
         return; // the port's own menu is using the gamepad
     }
+    BOOL zoomPressed = NO, resetPressed = NO;
     for (GCController* controller in GCController.controllers) {
         GCExtendedGamepad* pad = controller.extendedGamepad;
         if (pad == nil || SohSense_IsSpatialController((__bridge void*)controller)) {
@@ -6627,10 +6644,13 @@ void SohIos_MergeGamepad(unsigned int* buttons, signed char* stickX, signed char
             .rightX = pad.rightThumbstick.xAxis.value,
             .rightY = pad.rightThumbstick.yAxis.value,
         };
+        zoomPressed |= pad.leftThumbstickButton.isPressed;
+        resetPressed |= pad.rightThumbstickButton.isPressed;
         *buttons |= SohDirectPad_Buttons(&reading);
         SohDirectPad_MergeStick(reading.leftX, reading.leftY, stickX, stickY);
         SohDirectPad_MergeStick(reading.rightX, reading.rightY, rightStickX, rightStickY);
     }
+    SohIos_PressDioramaSticks(zoomPressed, resetPressed);
     SohIos_TraceGamepad(*buttons, *stickX, *stickY);
 #endif
 }

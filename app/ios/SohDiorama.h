@@ -54,14 +54,26 @@ typedef struct SohDioramaArea {
     int measured;         // roomMin/roomMax hold a measurement
     SohVector3 roomMin, roomMax; // of the room geometry
     float floorHeight;    // the lowest ground of any size on the board
+    float wholeFloorHeight; // the lowest with a good share of the whole room's ground
+    SohVector3 mapMin, mapMax; // x and z only: the room without what stands far outside its ground
 } SohDioramaArea;
+
+// How much of an area is shown at once.
+typedef enum SohDioramaZoom {
+    SOH_DIORAMA_ZOOM_CLOSE,
+    SOH_DIORAMA_ZOOM_WIDE,
+    SOH_DIORAMA_ZOOM_FAR,
+    SOH_DIORAMA_ZOOM_WHOLE, // all of it: the board's edges stay put as Link walks
+    SOH_DIORAMA_ZOOM_COUNT,
+} SohDioramaZoom;
 
 // --- Shared state (defined in SohDiorama.c) ----------------------------------
 
 extern volatile int gSohDioramaMode;       // non-zero while the diorama is shown
 extern volatile int gSohDioramaCullingOn;  // testing only: keep the camera's culling
 extern volatile int gSohDioramaCutawayOn;  // non-zero: open a window to Link
-extern volatile float gSohDioramaReach;    // game units shown on each side of Link in a large area
+extern volatile int gSohDioramaZoom;       // a SohDioramaZoom; change it with SohDiorama_SetZoom
+extern volatile float gSohDioramaReach;    // game units shown on each side of Link in a large area; infinite for all
 extern volatile int gSohDioramaViewValid;  // the two below hold a view
 extern volatile float gSohDioramaViewHeading; // viewer -> board in game space, radians
 extern volatile float gSohDioramaViewPitch;   // how far down the viewer looks, radians
@@ -69,6 +81,16 @@ extern SohDioramaFrame gSohDioramaFrames[2];  // by pose slot, like gSohVREyeVP
 extern SohDioramaArea gSohDioramaArea;
 
 // --- Placing the board -------------------------------------------------------
+
+void SohDiorama_SetZoom(SohDioramaZoom zoom);
+
+// How wide the board stands at first, metres: larger for a larger part of the
+// game, up to the zoom's width.
+float SohDiorama_ViewWidth(SohDioramaZoom zoom, SohDioramaRegion region);
+
+// The board at another width, within what is allowed. Its near edge stays as
+// far from the eyes, and a larger one stands lower, to be looked down on.
+SohDioramaPlacement SohDiorama_ResizeBoard(SohDioramaPlacement placement, SohVector3 eyes, float width);
 
 // The game-to-room matrix that stands `region` on a board at `placement`.
 void SohDiorama_RoomFromGame(SohDioramaPlacement placement, SohDioramaRegion region, float roomFromGame[16]);
@@ -100,6 +122,18 @@ typedef struct SohDioramaGround {
 
 // Counts a piece of ground, unless it is a basement far below Link.
 void SohDiorama_AddGround(SohDioramaGround* ground, float linkHeight, float height, float area);
+
+// How much ground there is along the x or z axis.
+enum { SOH_DIORAMA_SPREAD_BINS = 256 };
+typedef struct SohDioramaSpread {
+    float areas[SOH_DIORAMA_SPREAD_BINS];
+} SohDioramaSpread;
+
+// Counts a piece of ground reaching from `low` to `high`.
+void SohDiorama_AddSpread(SohDioramaSpread* spread, float low, float high, float area);
+
+// Where nearly all of the ground is, with a margin. Zero when there is none.
+int SohDiorama_SpreadExtent(const SohDioramaSpread* spread, float* low, float* high);
 
 // The lowest level with a fair share of the ground, so that a shaft does not
 // lift the whole room off the base. Link's height when there is no ground.

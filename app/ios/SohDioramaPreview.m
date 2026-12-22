@@ -262,6 +262,14 @@ NSString* SohDioramaPreview_HandleCommand(NSArray<NSString*>* arguments) {
         gSohDioramaReach = value.floatValue;
         return @"ok";
     }
+    if ([command isEqualToString:@"zoom"]) {
+        if (value.length == 0) {
+            SohDiorama_StepZoom();
+        } else {
+            SohDiorama_SetZoom((SohDioramaZoom)(value.intValue % SOH_DIORAMA_ZOOM_COUNT));
+        }
+        return @"ok";
+    }
     if ([command isEqualToString:@"turn"]) {
         sTurn = value.floatValue * 3.14159265f / 180.0f;
         return @"ok";

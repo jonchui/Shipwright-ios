@@ -23,10 +23,15 @@ typedef struct SohDioramaPlayer {
     SohDioramaBoard board;
     SohDioramaGrab grab;
     SohDioramaPinch steadyPinches[2];
+    float viewWidth;    // SohDiorama_ViewWidth when last looked at; 0 before the board is placed
+    float widthTarget;  // the width it is gliding to since that changed, metres; 0 when it is there
 } SohDioramaPlayer;
 
 // Puts the board back in front of the player, at its first size. From any thread.
 void SohDiorama_Reset(void);
+
+// The next zoom: close, wide, far, the whole map, and round again. From any thread.
+void SohDiorama_StepZoom(void);
 
 // A pinch that is held, at a point in the room (metres), and its end. From any
 // thread; ids start at 1 and a third pinch at once is ignored.

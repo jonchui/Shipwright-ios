@@ -610,7 +610,96 @@ static void TestStepPlayer(void) {
            "StepPlayer resets", 0);
 }
 
+// The zoom steps, and the whole map in particular.
+static void TestZoom(void) {
+    SohDioramaArea area = { .valid = 1, .measured = 1, .scene = 3, .link = { 1000, 900, 0 }, .floorHeight = 850 };
+    area.roomMin = (SohVector3){ -4000, -200, -3000 };
+    area.roomMax = (SohVector3){ 2000, 1500, 3000 };
+    area.mapMin = (SohVector3){ -3000, 0, -2500 }; // the ground: scenery stands outside it
+    area.mapMax = (SohVector3){ 2000, 0, 2500 };
+    area.wholeFloorHeight = -100;
+    const struct {
+        SohDioramaZoom zoom;
+        float halfX, centerX, baseHeight, width;
+    } rows[] = {
+        { SOH_DIORAMA_ZOOM_CLOSE, 350, 1000, 838, 0.8f },
+        { SOH_DIORAMA_ZOOM_WIDE, 600, 1000, 838, 0.8f },
+        { SOH_DIORAMA_ZOOM_FAR, 1200, 800, 838, 1.2f },
+        { SOH_DIORAMA_ZOOM_WHOLE, 2500, -500, -112, 1.6f },
+    };
+    const SohDioramaRegion empty = { 0 };
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
+        SohDiorama_SetZoom(rows[row].zoom);
+        SohDioramaRegion region = SohDiorama_FollowRegion(empty, &area, 0.01f, 1);
+        Expect(Near(region.halfX, rows[row].halfX, 0.1f) && Near(region.center.x, rows[row].centerX, 0.1f),
+               "a zoom's part of the area", row);
+        Expect(Near(region.center.y, rows[row].baseHeight, 0.1f), "a zoom's base", row);
+        Expect(region.center.y + region.height >= area.link.y + 100, "a zoom shows Link's height", row);
+        Expect(Near(SohDiorama_ViewWidth(rows[row].zoom, region), rows[row].width, 1e-5f), "a zoom's width", row);
+    }
+
+    // The whole map holds still wherever Link goes.
+    SohDioramaRegion before = SohDiorama_FollowRegion(empty, &area, 0.01f, 1);
+    area.link = (SohVector3){ -2900, 0, 2400 };
+    SohDioramaRegion after = SohDiorama_FollowRegion(empty, &area, 0.01f, 1);
+    Expect(memcmp(&before, &after, sizeof(before)) == 0, "the whole map stays put", 0);
+
+    // A small room is shown whole too, but neither blown up nor stood on its shaft.
+    SohDioramaArea room = { .valid = 1, .measured = 1, .floorHeight = 0, .wholeFloorHeight = -900 };
+    room.roomMin = room.mapMin = (SohVector3){ -520, -900, -660 };
+    room.roomMax = room.mapMax = (SohVector3){ 520, 1500, 660 };
+    SohDioramaRegion small = SohDiorama_FollowRegion(empty, &room, 0.01f, 1);
+    Expect(Near(small.halfZ, 660, 0.1f) && Near(small.center.y, -12, 0.1f), "a small room's whole", 0);
+    Expect(Near(SohDiorama_ViewWidth(SOH_DIORAMA_ZOOM_WHOLE, small), 0.88f, 1e-3f), "a small room's width", 0);
+
+    // The ground's extent leaves out a little that lies far away.
+    SohDioramaSpread spread = { 0 };
+    float low, high;
+    Expect(!SohDiorama_SpreadExtent(&spread, &low, &high), "no ground has no extent", 0);
+    SohDiorama_AddSpread(&spread, -1990, 1990, 1000);
+    SohDiorama_AddSpread(&spread, 7000, 7100, 1);
+    Expect(SohDiorama_SpreadExtent(&spread, &low, &high) && Near(low, -2200, 0.1f) && Near(high, 2200, 0.1f),
+           "the ground's extent", 0);
+    SohDiorama_AddSpread(&spread, -1e6f, 1e6f, 1); // past the last bin
+    Expect(SohDiorama_SpreadExtent(&spread, &low, &high), "an endless ground", 0);
+
+    // Before the first measurement there is no whole to show.
+    area.measured = 0;
+    Expect(Near(SohDiorama_FollowRegion(empty, &area, 0.01f, 1).halfX, 600, 0.1f), "an unmeasured area", 0);
+
+    // A session: the board opens at the zoom's width with its near edge where
+    // the small one has it, and glides to the next zoom's.
+    area.measured = 1;
+    SohVector3 eyes = { 0, 1.2f, 0 };
+    const float ahead = 3.1415927f;
+    SohDioramaPlayer player = { 0 };
+    SohDiorama_ForgetPinches();
+    SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    Expect(Near(player.board.placement.width, 1.6f, 1e-4f) && Near(player.board.placement.center.z, -1.25f, 1e-3f),
+           "the whole map is a larger board", 0);
+    SohDiorama_StepZoom();
+    Expect(gSohDioramaZoom == SOH_DIORAMA_ZOOM_CLOSE, "StepZoom goes round", 0);
+    SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    Expect(player.board.placement.width > 1.3f && player.board.placement.width < 1.6f, "a zoom glides", 0);
+    for (int frame = 0; frame < 300; frame++) {
+        SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    }
+    Expect(Near(player.board.placement.width, 0.8f, 0.01f) && Near(player.board.placement.center.z, -0.85f, 0.01f),
+           "a zoom arrives", 0);
+    Expect(player.widthTarget == 0.0f, "a zoom ends", 0);
+    // Past the largest board it stops, instead of gliding for ever.
+    player.board.placement.width = 2.0f;
+    player.widthTarget = 0.0f;
+    SohDiorama_SetZoom(SOH_DIORAMA_ZOOM_WHOLE);
+    for (int frame = 0; frame < 300; frame++) {
+        SohDiorama_StepPlayer(&player, &area, eyes, ahead, 0.01f);
+    }
+    Expect(Near(player.board.placement.width, 2.4f, 0.01f) && player.widthTarget == 0.0f, "a zoom at the limit", 0);
+}
+
 int main(void) {
+    TestZoom();
+    SohDiorama_SetZoom(SOH_DIORAMA_ZOOM_WIDE); // what the tests below were written for
     TestGroundHeight();
     TestAddCutSides();
     TestCutSidesLeaveTheWindow();
