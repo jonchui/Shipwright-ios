@@ -98,13 +98,15 @@ typedef struct SohDioramaGround {
     float lowest[SOH_DIORAMA_GROUND_LEVELS];
 } SohDioramaGround;
 
+// Counts a piece of ground, unless it is a basement far below Link.
 void SohDiorama_AddGround(SohDioramaGround* ground, float linkHeight, float height, float area);
 
 // The lowest level with a fair share of the ground, so that a shaft does not
 // lift the whole room off the base. Link's height when there is no ground.
 float SohDiorama_GroundHeight(const SohDioramaGround* ground, float linkHeight);
 
-// The height resting on the base: the lowest floor shown, within reach of Link.
+// The height resting on the base: just under the lowest floor shown, within
+// reach of Link.
 float SohDiorama_BaseHeight(float linkHeight, float floorHeight);
 
 // Moves `region` towards what `area` asks for; `snap` jumps there.

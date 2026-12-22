@@ -26,8 +26,9 @@ static const float kWholeRoomReach = 2.0f; // a room this many reaches from its 
 static const float kHeightShare = 0.8f;    // shown above the base, of the longer half extent
 static const float kReachAboveLink = 150.0f;
 static const float kReachBelowLink = 600.0f;
+static const float kFloorAboveBase = 12.0f; // room for what sags below a floor, such as a web over a hole
 static const float kGroundStep = 50.0f;  // the height of one level of ground
-static const float kGroundShare = 0.03f; // of all ground, for a level to count
+static const float kGroundShare = 0.015f; // of all ground, for a level to count
 static const float kBoardMargin = 200.0f; // actors this near the edge stay awake
 
 // Following: the time to close about two thirds of a gap, seconds.
@@ -173,7 +174,8 @@ float SohDiorama_FollowAxis(float link, float roomMin, float roomMax, float half
 
 void SohDiorama_AddGround(SohDioramaGround* ground, float linkHeight, float height, float area) {
     int level = (int)floorf((height - linkHeight) / kGroundStep) + SOH_DIORAMA_GROUND_LEVELS / 2;
-    if (level < 0 || level >= SOH_DIORAMA_GROUND_LEVELS || area <= 0.0f) {
+    if (level < 0 || level >= SOH_DIORAMA_GROUND_LEVELS || area <= 0.0f ||
+        height < linkHeight - kReachBelowLink) {
         return;
     }
     if (ground->areas[level] == 0.0f || height < ground->lowest[level]) {
@@ -196,7 +198,7 @@ float SohDiorama_GroundHeight(const SohDioramaGround* ground, float linkHeight) 
 }
 
 float SohDiorama_BaseHeight(float linkHeight, float floorHeight) {
-    return Clamp(floorHeight, linkHeight - kReachBelowLink, linkHeight);
+    return Clamp(floorHeight, linkHeight - kReachBelowLink, linkHeight) - kFloorAboveBase;
 }
 
 SohDioramaRegion SohDiorama_FollowRegion(SohDioramaRegion region, const SohDioramaArea* area, float seconds,

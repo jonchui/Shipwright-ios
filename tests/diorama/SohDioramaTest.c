@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <string.h>
 
+#define ROW_COUNT(table) ((int)(sizeof(table) / sizeof((table)[0])))
+
 static int sChecks = 0;
 static int sFailures = 0;
 
@@ -49,7 +51,7 @@ static void TestRoomFromGame(void) {
         { kQuarterTurn, 1.0f, { 100.0f, 50.0f, 300.0f }, { 0.5f, 1.0f, -1.0f } }, // +z turns to +x
         { 0.0f, 0.5f, { 600.0f, 50.0f, -200.0f }, { 0.25f, 1.0f, -1.0f } },    // half the size
     };
-    for (int row = 0; row < (int)(sizeof(rows) / sizeof(rows[0])); row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         SohDioramaPlacement placement = { { 0.0f, 1.0f, -1.0f }, rows[row].heading, rows[row].width };
         float matrix[16];
         SohDiorama_RoomFromGame(placement, region, matrix);
@@ -62,7 +64,7 @@ static void TestRoomFromGame(void) {
 static void TestInitialPlacement(void) {
     const float headings[][2] = { { 0.0f, 0.0f }, { 1.0f, -2.0f }, { 3.0f, 2.5f } };
     const SohVector3 eyes = { 0.3f, 1.5f, 0.2f };
-    for (int row = 0; row < 3; row++) {
+    for (int row = 0; row < ROW_COUNT(headings); row++) {
         float look = headings[row][0], camera = headings[row][1];
         SohDioramaPlacement placement = SohDiorama_InitialPlacement(eyes, look, camera);
         Expect(placement.center.y < eyes.y - 0.2f, "InitialPlacement is below the eyes", row);
@@ -88,7 +90,7 @@ static void TestFollow(void) {
         { 4900.0f, -5000.0f, 5000.0f, 500.0f, 4500.0f }, // but stops at its edge
         { -9000.0f, -5000.0f, 5000.0f, 500.0f, -4500.0f },
     };
-    for (int row = 0; row < 4; row++) {
+    for (int row = 0; row < ROW_COUNT(axisRows); row++) {
         Expect(Near(SohDiorama_FollowAxis(axisRows[row].link, axisRows[row].low, axisRows[row].high,
                                           axisRows[row].halfSide),
                     axisRows[row].expected, 1e-3f),
@@ -102,13 +104,13 @@ static void TestFollow(void) {
         { 500, 7000, 350, 250 },    // and no wider than it is
         { 2000, 2000, 600, 1000 },
     };
-    for (int row = 0; row < 5; row++) {
+    for (int row = 0; row < ROW_COUNT(sizeRows); row++) {
         Expect(Near(SohDiorama_HalfExtent(sizeRows[row][0], sizeRows[row][1], sizeRows[row][2]), sizeRows[row][3],
                     1e-3f),
                "HalfExtent", row);
     }
-    const float heightRows[][3] = { { 0.0f, -100.0f, -100.0f }, { 0.0f, -4000.0f, -600.0f }, { 0.0f, 50.0f, 0.0f } };
-    for (int row = 0; row < 3; row++) {
+    const float heightRows[][3] = { { 0.0f, -100.0f, -112.0f }, { 0.0f, -4000.0f, -612.0f }, { 0.0f, 50.0f, -12.0f } };
+    for (int row = 0; row < ROW_COUNT(heightRows); row++) {
         Expect(Near(SohDiorama_BaseHeight(heightRows[row][0], heightRows[row][1]), heightRows[row][2], 1e-3f),
                "BaseHeight", row);
     }
@@ -155,7 +157,7 @@ static void TestEyeMatrix(void) {
     Expect(Near(w, distance, 1e-3f), "EyeMatrix keeps metres", 0);
 
     const float depthRows[][2] = { { 0.1f, -1.0f }, { 8.0f, 1.0f } };
-    for (int row = 0; row < 2; row++) {
+    for (int row = 0; row < ROW_COUNT(depthRows); row++) {
         float z = -depthRows[row][0];
         Expect(Near((projection[10] * z + projection[14]) / (projection[11] * z), depthRows[row][1], 1e-3f),
                "Projection depth", row);
@@ -189,7 +191,7 @@ static void TestGrab(void) {
         { 2, { { -0.1f, 0, 0 }, { 0.1f, 0, 0 } }, { { 0, 0, 0.1f }, { 0, 0, -0.1f } },
           { { 0.0f, 1.0f, -1.0f }, 0.5f + 1.5707963f, 0.8f } },
     };
-    for (int row = 0; row < (int)(sizeof(rows) / sizeof(rows[0])); row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         SohDioramaGrab grab;
         memset(&grab, 0, sizeof(grab));
         SohDioramaPlacement placement = SohDiorama_UpdateGrab(&grab, start, rows[row].hands, ids, rows[row].from);
@@ -281,7 +283,7 @@ static void TestClipTriangle(void) {
         { "a ceiling", 1, { { -100, 300, -300 }, { 100, 300, -300 }, { 0, 300, -100 } }, SOH_DIORAMA_DROPPED, 0 },
         { "a ledge", 1, { { -100, 300, -100 }, { 100, 300, -100 }, { 0, 300, -300 } }, SOH_DIORAMA_UNCHANGED, 0 },
     };
-    for (int row = 0; row < (int)(sizeof(rows) / sizeof(rows[0])); row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         float corners[3][SOH_DIORAMA_ATTRIBUTES], triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
         int count = 0;
         MakeCorners(rows[row].points, corners);
@@ -325,7 +327,7 @@ static void TestWindow(void) {
     MakeCorners(wall, corners);
     Expect(SohDiorama_ClipTriangle(&frame, 1, corners, triangles, &count) == SOH_DIORAMA_CLIPPED, "a wall is cut", 0);
     Expect(count <= SOH_DIORAMA_MAX_TRIANGLES, "the cut wall fits its buffer", 0);
-    for (int row = 0; row < 6; row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         int covered = 0;
         for (int triangle = 0; triangle < count; triangle++) {
             covered |= Covers(triangles[triangle], rows[row].point);
@@ -352,9 +354,11 @@ static void TestGroundHeight(void) {
         { "a pond below the ground", { 100, 20, 100 }, { 80, 10, 10 }, 20 },
         { "a narrow shaft below the ground", { 100, -800, 100 }, { 80, 1, 19 }, 100 },
         { "Link on a balcony", { 100, -300, 100 }, { 20, 70, 10 }, -300 },
+        { "a wide basement far below Link", { 100, -840, 80 }, { 20, 70, 10 }, 80 },
+        { "a small pit in the ground", { 100, 40, 100 }, { 88, 2, 10 }, 40 },
         { "ground out of reach", { -9000, 100, 9000 }, { 80, 10, 80 }, 100 },
     };
-    for (int row = 0; row < 6; row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         SohDioramaGround ground = { 0 };
         for (int index = 0; index < 3; index++) {
             SohDiorama_AddGround(&ground, 100.0f, rows[row].heights[index], rows[row].areas[index]);
@@ -379,7 +383,7 @@ static void TestAddCutSides(void) {
         { "ground cut along one side", { { 500, 40, 0 }, { 0, 40, 0 }, { 500, 40, 100 } }, 2, 100 * depth },
         { "ground at a corner", { { 500, 40, 500 }, { 500, 40, 400 }, { 400, 40, 500 } }, 4, 200 * depth },
     };
-    for (int row = 0; row < 4; row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         float triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
         MakeCorners(rows[row].points, triangles[0]);
         for (int index = 0; index < 3; index++) { // as the identity matrix would place them
@@ -434,7 +438,7 @@ static void TestViewDirection(void) {
         { { -1000, 0, 0 }, 1.5707963f, 0.0f, 16384 },
         { { 1000, 0, 0 }, -1.5707963f, 0.0f, -16384 },
     };
-    for (int row = 0; row < 4; row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         SohDioramaFrame frame = { { -100, 0, -100 }, { 100, 50, 100 }, { 0, 0, 0 }, rows[row].viewer, 1 };
         float heading, pitch, axes[3][3];
         SohDiorama_ViewDirection(&frame, &heading, &pitch);
@@ -476,7 +480,7 @@ static void TestUpdateBoard(void) {
         { 1, 1, 0, -900, -900, "UpdateBoard jumps to a new room" },
         { 2, 1, 0, 700, 700, "UpdateBoard jumps to a new scene" },
     };
-    for (int row = 0; row < 4; row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         area.scene = rows[row].scene;
         area.room = rows[row].room;
         area.measured = rows[row].measured;
@@ -497,7 +501,7 @@ static void TestPanelPose(void) {
         { { 0.85f, 0.75f, 0 }, { 0, 1.2f, 0 } },
         { { 0, 0.75f, 0 }, { 0, 1.6f, 0 } }, // straight above the board
     };
-    for (int row = 0; row < 3; row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         SohDioramaPlacement placement = { rows[row].center, 1.0f, 0.8f };
         float pose[16];
         const SohDioramaRegion region = { { 0, 0, 0 }, 400, 400, 320 }; // 0.32 m tall
@@ -524,7 +528,7 @@ static void TestEngineRate(void) {
         float displayRate;
         int expected;
     } rows[] = { { 120, 60 }, { 90, 45 }, { 60.02f, 60 }, { 100, 50 }, { 45, 45 }, { 5, 0 }, { 900, 0 } };
-    for (int row = 0; row < 7; row++) {
+    for (int row = 0; row < ROW_COUNT(rows); row++) {
         Expect(SohDiorama_EngineRate(rows[row].displayRate) == rows[row].expected, "EngineRate", row);
     }
 }
