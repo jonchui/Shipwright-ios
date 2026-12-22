@@ -31,7 +31,7 @@ cmake --no-warn-unused-cli -S "$ROOT/vendor/Shipwright" -B "$BUILD" -GXcode \
     "-DSOH_O2R_PATH=$SOH_O2R" \
     "-DSOH_IOS_SHELL_DIR=$ROOT/app/ios"
 
-cmake --build "$BUILD" --config Release --target soh --parallel 12
+cmake --build "$BUILD" --config Release --target soh --parallel "${SOH_BUILD_JOBS:-12}"
 
 APP="$BUILD/soh/Release-iphonesimulator/soh.app"
 [[ -d "$APP" ]] || { echo "FATAL: expected app at $APP" >&2; exit 1; }
