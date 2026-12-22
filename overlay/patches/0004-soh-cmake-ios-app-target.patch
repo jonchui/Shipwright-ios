@@ -348,7 +348,7 @@ soh/assets/yml into $<TARGET_FILE_DIR:soh>/assets lands in the flat iOS
 +	<key>CFBundleDevelopmentRegion</key>
 +	<string>en</string>
 +	<key>CFBundleDisplayName</key>
-+	<string>Ship of Harkinian</string>
++	<string>Ocarina Diorama</string>
 +	<key>CFBundleExecutable</key>
 +	<string>soh</string>
 +	<key>CFBundleIdentifier</key>
