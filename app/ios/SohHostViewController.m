@@ -21,6 +21,7 @@
 
 #import "SohHostViewController.h"
 #import "SohImmersive.h"
+#include "SohDiorama.h"
 #import <AVFAudio/AVFAudio.h>
 
 extern void SDL_SetMainReady(void);
@@ -160,6 +161,14 @@ void Soh_RequestWindowSize(CGSize size) { // non-static: restore controller re-r
 
 extern volatile int gSohVRMode;
 
+// What the parked window says while the game is shown elsewhere.
+static NSString* Soh_ImmersiveModeCaption(void) {
+    if (gSohDioramaMode != 0) {
+        return @"Playing in the diorama";
+    }
+    return gSohVRMode != 0 ? @"Playing in VR" : @"Playing in 3D";
+}
+
 static void Soh_SetCurtain(bool show) {
     UIWindow* w = Soh_KeyGameWindow();
     if (show) {
@@ -170,7 +179,7 @@ static void Soh_SetCurtain(bool show) {
         v.backgroundColor = UIColor.blackColor;
         v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         UILabel* l = [[UILabel alloc] initWithFrame:v.bounds];
-        l.text = gSohVRMode ? @"Playing in VR" : @"Playing in 3D";
+        l.text = Soh_ImmersiveModeCaption();
         l.textColor = [UIColor colorWithWhite:0.85 alpha:1.0];
         l.font = [UIFont systemFontOfSize:28 weight:UIFontWeightSemibold];
         l.textAlignment = NSTextAlignmentCenter;
@@ -271,6 +280,20 @@ void Soh_Enter3D(bool on) {
 // stash written to the config synchronously so a SIGKILL in VR cannot leave a
 // user's flat game permanently altered (overlay 0040).
 extern void SohIos_VRApplyEnhancementCVars(int on);
+// The diorama runs on VR's path (overlay 0031's eye matrices, 0043's HUD plane)
+// with a space and a loop of its own; gSohDioramaMode tells the two apart. It is
+// set before gSohVRMode and cleared with it, in Soh_Exit3DFinalize.
+void Soh_EnterDiorama(bool on) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ Soh_EnterDiorama(on); });
+        return;
+    }
+    if (on && gSoh3DMode == 0) {
+        gSohDioramaMode = 1;
+    }
+    Soh_EnterVR(on);
+}
+
 void Soh_EnterVR(bool on) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ Soh_EnterVR(on); });
@@ -335,6 +358,7 @@ void Soh_Exit3DFinalize(void) {
     int wasVR = gSohVRMode;
     gSoh3DMode = 0;
     gSohVRMode = 0; // VR-spec D1: cleared only after the space is dismissed
+    gSohDioramaMode = 0; // the diorama runs on VR's path
     if (wasVR) {
         // Give the user's own enhancement settings back, and write the config
         // SYNCHRONOUSLY — iOS swipe-kill is SIGKILL and the desktop

@@ -2,6 +2,7 @@
 #pragma once
 
 #import "SohImmersive.h"
+#import "SohDioramaImmersive.h"
 #import "SohHostViewController.h"
 
 #ifdef __cplusplus

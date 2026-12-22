@@ -765,12 +765,27 @@ private struct SohSettingsHeader: View {
     }
 }
 
+struct SohDioramaHelpView: View {
+    var body: some View {
+        Form {
+            Section("Diorama") {
+                Label("Look at the board, pinch and drag to move it", systemImage: "hand.pinch")
+                Label("Pinch with both hands to turn and scale it", systemImage: "arrow.up.left.and.arrow.down.right")
+                Label("Reset puts it back in front of you", systemImage: "arrow.counterclockwise")
+                Label("Up on the stick moves away from you", systemImage: "gamecontroller")
+            }
+        }
+        .frame(minHeight: 320)
+    }
+}
+
 struct SohSettingsSheet: View {
     @ObservedObject var model: SohAppModel
 
-    // 0 = plain 2D (both), 1 = VR only, 2 = 3D panel only.
+    // 0 = plain 2D (both), 1 = VR only, 2 = 3D panel only, 3 = the diorama.
     private var mode: Int {
         if !model.immersive { return 0 }
+        if SohDiorama_IsActive() != 0 { return 3 }
         return SohVR_IsActive() != 0 ? 1 : 2
     }
 
@@ -798,6 +813,8 @@ struct SohSettingsSheet: View {
                 SohVRSettingsView()
             } else if mode == 2 {
                 Soh3DSettingsView()
+            } else if mode == 3 {
+                SohDioramaHelpView()
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -843,6 +860,47 @@ struct SohSettingsSheet: View {
     }
 }
 
+/// The immersive space of the mode being entered.
+private func sohSpaceId() -> String {
+    if SohDiorama_IsActive() != 0 { return "SohDiorama" }
+    if SohVR_IsActive() == 0 { return "Soh3D" }
+    let variants = ["SohVR", "SohVRTestA", "SohVRTestB"]
+    return variants[max(0, min(2, Int(SohVR_SpaceVariant())))]
+}
+
+/// Passes the pinches made while looking at the room, rather than at a window, to the diorama.
+@MainActor
+private final class SohDioramaPinches {
+    static let shared = SohDioramaPinches()
+    private var pinchIds: [SpatialEventCollection.Event.ID: Int32] = [:]
+    private var lastPinchId: Int32 = 0
+
+    func listen(to layerRenderer: LayerRenderer) {
+        pinchIds = [:]
+        layerRenderer.onSpatialEvent = { events in
+            MainActor.assumeIsolated { SohDioramaPinches.shared.receive(events) }
+        }
+    }
+
+    private func receive(_ events: SpatialEventCollection) {
+        for event in events where event.kind == .indirectPinch || event.kind == .directPinch {
+            guard event.phase == .active else {
+                if let pinchId = pinchIds.removeValue(forKey: event.id) { SohDiorama_PinchEnded(pinchId) }
+                continue
+            }
+            guard let hand = event.inputDevicePose?.pose3D.position else { continue }
+            SohDiorama_PinchMoved(pinchId(for: event.id), Float(hand.x), Float(hand.y), Float(hand.z))
+        }
+    }
+
+    private func pinchId(for eventId: SpatialEventCollection.Event.ID) -> Int32 {
+        if let pinchId = pinchIds[eventId] { return pinchId }
+        lastPinchId += 1
+        pinchIds[eventId] = lastPinchId
+        return lastPinchId
+    }
+}
+
 struct SohRootView: View {
     @ObservedObject private var model = SohAppModel.shared
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
@@ -862,8 +920,13 @@ struct SohRootView: View {
                     // what tapping Exit then the other button does — the spaces
                     // are never open at the same time.
                     if model.immersive {
+                        if SohDiorama_IsActive() != 0 {
+                            Button("Reset", systemImage: "arrow.counterclockwise") { SohDiorama_Reset() }
+                        }
                         Button("Exit") {
-                            if SohVR_IsActive() != 0 {
+                            if SohDiorama_IsActive() != 0 {
+                                Soh_EnterDiorama(false)
+                            } else if SohVR_IsActive() != 0 {
                                 Soh_EnterVR(false)
                             } else {
                                 Soh_Enter3D(false)
@@ -872,6 +935,7 @@ struct SohRootView: View {
                     } else {
                         Button("3D") { Soh_Enter3D(true) }
                         Button("VR") { Soh_EnterVR(true) }
+                        Button("Diorama") { Soh_EnterDiorama(true) }
                     }
                     // D-041: no "Menu" button in 3D. The enhancements menu is
                     // display-only on the panel (no in-immersive input — that
@@ -925,9 +989,7 @@ struct SohRootView: View {
                         // Soh3D space's own declaration/configuration is never
                         // touched. Variant ids exist only for the R0a contract
                         // measurement.
-                        let ids = ["SohVR", "SohVRTestA", "SohVRTestB"]
-                        let spaceId = (SohVR_IsActive() != 0)
-                            ? ids[max(0, min(2, Int(SohVR_SpaceVariant())))] : "Soh3D"
+                        let spaceId = sohSpaceId()
                         let r = await openImmersiveSpace(id: spaceId)
                         NSLog("[Soh3D] Swift: openImmersiveSpace(\(spaceId)) -> \(String(describing: r))")
                         // R17 part B item 2(a): the result of this call was
@@ -991,6 +1053,22 @@ struct SohVisionApp: App {
         }
         // Mixed = panel floats in passthrough. Merely ALLOWING .progressive
         // changes the drawable contract and encode_present aborts.
+        .immersionStyle(selection: .constant(.mixed), in: .mixed)
+
+        // The tabletop diorama: a small board in the player's own room.
+        ImmersiveSpace(id: "SohDiorama") {
+            CompositorLayer(configuration: SohCompositorConfiguration()) { layerRenderer in
+                if SohVR_AnyLoopRunning() != 0 {
+                    SohIos_VrNote("compositor layer refused", "SohDiorama: a loop is already running")
+                    return
+                }
+                SohDioramaPinches.shared.listen(to: layerRenderer)
+                let renderThread = Thread { SohDiorama_Immersive_Run(layerRenderer) }
+                renderThread.name = "SohDiorama-Immersive"
+                renderThread.stackSize = 2 << 20
+                renderThread.start()
+            }
+        }
         .immersionStyle(selection: .constant(.mixed), in: .mixed)
 
         // --- VR spaces (VR-spec D1, round R0a) ---------------------------
