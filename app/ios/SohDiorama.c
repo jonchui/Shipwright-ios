@@ -17,13 +17,17 @@ static const float kMaxWidth = 2.4f;
 
 // The panel, metres: this far beyond the board's edge and above its base.
 static const float kPanelGap = 0.12f;
-static const float kPanelRise = 0.16f;
+static const float kPanelRise = 0.03f; // above what the board shows
+static const float kLowPanelRise = 0.16f; // above an empty base
 
 // The region, game units (a child Link stands about 44 tall).
-static const float kMinHalfSide = 250.0f;
-static const float kMaxHalfSide = 600.0f;
-static const float kReachBelowLink = 260.0f;
-static const float kReachAboveBase = 900.0f;
+static const float kMinHalfExtent = 120.0f;
+static const float kWholeRoomReach = 2.0f; // a room this many reaches from its middle is shown whole
+static const float kHeightShare = 0.8f;    // shown above the base, of the longer half extent
+static const float kReachAboveLink = 150.0f;
+static const float kReachBelowLink = 600.0f;
+static const float kGroundStep = 50.0f;  // the height of one level of ground
+static const float kGroundShare = 0.03f; // of all ground, for a level to count
 static const float kBoardMargin = 200.0f; // actors this near the edge stay awake
 
 // Following: the time to close about two thirds of a gap, seconds.
@@ -31,9 +35,13 @@ static const float kFollowSeconds = 0.18f;
 
 // Cutting away.
 static const float kSteepNormal = 0.6f;    // |normal.y| below this is a wall
-static const float kSidewaysFacing = 0.3f; // a wall this edge-on hides nothing
-static const float kWallHeight = 18.0f;    // left standing in front of Link
-static const float kSightHeight = 12.0f;   // the line of sight ends this far up Link
+static const float kWindowMiddle = 35.0f;  // up Link's body
+static const float kWindowSide = 85.0f;    // the window's half width at Link
+static const float kWindowAbove = 75.0f;
+static const float kWindowBelow = 25.0f;
+static const float kWindowGap = 15.0f;     // Link may lean on what is this near
+static const float kOnSide = 0.05f;         // this near a side of the board is on it
+static const float kCutSideShade = 0.6f;    // the sides of cut ground, darker than its top
 static const float kCeilingHeight = 60.0f; // a downward surface this far up is a ceiling
 
 // Pinches: the filter's time constant at rest, and the speed that halves it.
@@ -44,6 +52,7 @@ static const float kSteadySpeed = 0.15f; // metres per second
 
 volatile int gSohDioramaMode = 0;
 volatile int gSohDioramaCullingOn = 0;
+volatile float gSohDioramaReach = 350.0f;
 volatile int gSohDioramaCutawayOn = 1;
 volatile int gSohDioramaViewValid = 0;
 volatile float gSohDioramaViewHeading = 0.0f;
@@ -67,6 +76,14 @@ static SohVector3 Vector(float x, float y, float z) {
 
 static SohVector3 Subtract(SohVector3 a, SohVector3 b) {
     return Vector(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+static SohVector3 Add(SohVector3 a, SohVector3 b) {
+    return Vector(a.x + b.x, a.y + b.y, a.z + b.z);
+}
+
+static SohVector3 Scale(SohVector3 vector, float factor) {
+    return Vector(vector.x * factor, vector.y * factor, vector.z * factor);
 }
 
 static float Dot(SohVector3 a, SohVector3 b) {
@@ -103,7 +120,7 @@ static float SmoothingShare(float seconds, float timeConstant) {
 // --- Placing the board -------------------------------------------------------
 
 static float MetresPerUnit(SohDioramaPlacement placement, SohDioramaRegion region) {
-    return placement.width / (2.0f * region.halfSide);
+    return placement.width / (2.0f * fmaxf(region.halfX, region.halfZ));
 }
 
 void SohDiorama_RoomFromGame(SohDioramaPlacement placement, SohDioramaRegion region, float roomFromGame[16]) {
@@ -136,9 +153,15 @@ SohDioramaPlacement SohDiorama_InitialPlacement(SohVector3 eyes, float lookHeadi
     return placement;
 }
 
-float SohDiorama_HalfSideForRoom(float extentX, float extentZ) {
-    float extent = extentX > extentZ ? extentX : extentZ;
-    return Clamp(extent * 0.5f, kMinHalfSide, kMaxHalfSide);
+SohVector3 SohDiorama_BoardSize(SohDioramaPlacement placement, SohDioramaRegion region) {
+    float scale = MetresPerUnit(placement, region);
+    return Vector(2.0f * region.halfX * scale, region.height * scale, 2.0f * region.halfZ * scale);
+}
+
+float SohDiorama_HalfExtent(float extent, float longerExtent, float reach) {
+    int isShownWhole = longerExtent * 0.5f <= reach * kWholeRoomReach;
+    float half = isShownWhole ? extent * 0.5f : fminf(extent * 0.5f, reach);
+    return fmaxf(half, kMinHalfExtent);
 }
 
 float SohDiorama_FollowAxis(float link, float roomMin, float roomMax, float halfSide) {
@@ -146,6 +169,30 @@ float SohDiorama_FollowAxis(float link, float roomMin, float roomMax, float half
         return (roomMin + roomMax) * 0.5f;
     }
     return Clamp(link, roomMin + halfSide, roomMax - halfSide);
+}
+
+void SohDiorama_AddGround(SohDioramaGround* ground, float linkHeight, float height, float area) {
+    int level = (int)floorf((height - linkHeight) / kGroundStep) + SOH_DIORAMA_GROUND_LEVELS / 2;
+    if (level < 0 || level >= SOH_DIORAMA_GROUND_LEVELS || area <= 0.0f) {
+        return;
+    }
+    if (ground->areas[level] == 0.0f || height < ground->lowest[level]) {
+        ground->lowest[level] = height;
+    }
+    ground->areas[level] += area;
+}
+
+float SohDiorama_GroundHeight(const SohDioramaGround* ground, float linkHeight) {
+    float total = 0.0f;
+    for (int level = 0; level < SOH_DIORAMA_GROUND_LEVELS; level++) {
+        total += ground->areas[level];
+    }
+    for (int level = 0; level < SOH_DIORAMA_GROUND_LEVELS; level++) {
+        if (ground->areas[level] > total * kGroundShare) {
+            return ground->lowest[level];
+        }
+    }
+    return linkHeight;
 }
 
 float SohDiorama_BaseHeight(float linkHeight, float floorHeight) {
@@ -156,23 +203,29 @@ SohDioramaRegion SohDiorama_FollowRegion(SohDioramaRegion region, const SohDiora
                                          int snap) {
     SohDioramaRegion wanted;
     if (area->measured) {
-        wanted.halfSide =
-            SohDiorama_HalfSideForRoom(area->roomMax.x - area->roomMin.x, area->roomMax.z - area->roomMin.z);
-        wanted.center.x = SohDiorama_FollowAxis(area->link.x, area->roomMin.x, area->roomMax.x, wanted.halfSide);
+        float extentX = area->roomMax.x - area->roomMin.x, extentZ = area->roomMax.z - area->roomMin.z;
+        float longer = fmaxf(extentX, extentZ);
+        wanted.halfX = SohDiorama_HalfExtent(extentX, longer, gSohDioramaReach);
+        wanted.halfZ = SohDiorama_HalfExtent(extentZ, longer, gSohDioramaReach);
+        wanted.center.x = SohDiorama_FollowAxis(area->link.x, area->roomMin.x, area->roomMax.x, wanted.halfX);
         wanted.center.y = SohDiorama_BaseHeight(area->link.y, area->floorHeight);
-        wanted.center.z = SohDiorama_FollowAxis(area->link.z, area->roomMin.z, area->roomMax.z, wanted.halfSide);
+        wanted.center.z = SohDiorama_FollowAxis(area->link.z, area->roomMin.z, area->roomMax.z, wanted.halfZ);
     } else {
-        wanted.halfSide = kMaxHalfSide;
+        wanted.halfX = wanted.halfZ = gSohDioramaReach;
         wanted.center = area->link;
     }
-    if (snap || region.halfSide <= 0.0f) {
+    wanted.height = fmaxf(fmaxf(wanted.halfX, wanted.halfZ) * kHeightShare,
+                          area->link.y + kReachAboveLink - wanted.center.y);
+    if (snap || region.halfX <= 0.0f) {
         return wanted;
     }
     float share = SmoothingShare(seconds, kFollowSeconds);
     region.center.x += (wanted.center.x - region.center.x) * share;
     region.center.y += (wanted.center.y - region.center.y) * share;
     region.center.z += (wanted.center.z - region.center.z) * share;
-    region.halfSide += (wanted.halfSide - region.halfSide) * share;
+    region.halfX += (wanted.halfX - region.halfX) * share;
+    region.halfZ += (wanted.halfZ - region.halfZ) * share;
+    region.height += (wanted.height - region.height) * share;
     return region;
 }
 
@@ -193,13 +246,19 @@ void SohDiorama_UpdateBoard(SohDioramaBoard* board, const SohDioramaArea* area, 
     board->measured = area->measured;
 }
 
-void SohDiorama_PanelPose(SohDioramaPlacement placement, SohVector3 eyes, float width, float aspect,
+void SohDiorama_PanelPose(SohDioramaPlacement placement, SohDioramaRegion region, SohVector3 eyes, float width, float aspect,
                           float roomFromPanel[16]) {
     float halfWidth = width * 0.5f, halfHeight = halfWidth / aspect;
     SohVector3 level = Normalize(Vector(placement.center.x - eyes.x, 0.0f, placement.center.z - eyes.z),
                                  Vector(0.0f, 0.0f, -1.0f));
-    float beyond = placement.width * 0.5f + kPanelGap;
-    SohVector3 center = Vector(placement.center.x + level.x * beyond, placement.center.y + kPanelRise + halfHeight,
+    float beyond = placement.width * 0.5f + kPanelGap, rise = kLowPanelRise;
+    if (region.halfX > 0.0f) {
+        SohVector3 size = SohDiorama_BoardSize(placement, region);
+        SohVector3 across = TurnLevel(level, -placement.heading);
+        beyond = (fabsf(across.x) * size.x + fabsf(across.z) * size.z) * 0.5f + kPanelGap;
+        rise = size.y + kPanelRise;
+    }
+    SohVector3 center = Vector(placement.center.x + level.x * beyond, placement.center.y + rise + halfHeight,
                                placement.center.z + level.z * beyond);
     SohVector3 normal = Normalize(Subtract(eyes, center), Vector(-level.x, 0.0f, -level.z));
     SohVector3 right = Normalize(Cross(Vector(0.0f, 1.0f, 0.0f), normal), Vector(1.0f, 0.0f, 0.0f));
@@ -216,9 +275,9 @@ void SohDiorama_PanelPose(SohDioramaPlacement placement, SohVector3 eyes, float 
 SohDioramaFrame SohDiorama_FrameFor(SohDioramaPlacement placement, SohDioramaRegion region, SohVector3 link,
                                     SohVector3 eyes, int cutawayEnabled) {
     SohDioramaFrame frame;
-    frame.boxMin = Vector(region.center.x - region.halfSide, region.center.y, region.center.z - region.halfSide);
-    frame.boxMax = Vector(region.center.x + region.halfSide, region.center.y + kReachAboveBase,
-                          region.center.z + region.halfSide);
+    frame.boxMin = Vector(region.center.x - region.halfX, region.center.y, region.center.z - region.halfZ);
+    frame.boxMax = Vector(region.center.x + region.halfX, region.center.y + region.height,
+                          region.center.z + region.halfZ);
     frame.link = link;
     frame.viewer = SohDiorama_GamePointFromRoom(placement, region, eyes);
     frame.cutawayEnabled = cutawayEnabled;
@@ -410,18 +469,53 @@ static SohVector3 TowardsViewer(const SohDioramaFrame* frame) {
     return Normalize(offset, Vector(0.0f, 0.0f, 1.0f));
 }
 
-SohDioramaSurface SohDiorama_SurfaceOf(const SohDioramaFrame* frame, SohVector3 a, SohVector3 b, SohVector3 c) {
+// A downward surface over Link: it is only ever seen from behind.
+static int IsCeiling(const SohDioramaFrame* frame, SohVector3 a, SohVector3 b, SohVector3 c) {
     SohVector3 normal = Normalize(Cross(Subtract(b, a), Subtract(c, a)), Vector(0.0f, 1.0f, 0.0f));
-    if (fabsf(normal.y) < kSteepNormal) {
-        SohVector3 towards = TowardsViewer(frame);
-        return fabsf(normal.x * towards.x + normal.z * towards.z) > kSidewaysFacing ? SOH_DIORAMA_WALL
-                                                                                    : SOH_DIORAMA_FLOOR;
+    return normal.y < -kSteepNormal && fminf(a.y, fminf(b.y, c.y)) > frame->link.y + kCeilingHeight;
+}
+
+// A half space: normal.p + offset >= 0.
+typedef struct Plane {
+    SohVector3 normal;
+    float offset;
+} Plane;
+
+static Plane PlaneThrough(SohVector3 point, SohVector3 normal) {
+    Plane plane = { normal, -Dot(normal, point) };
+    return plane;
+}
+
+enum { kWindowPlanes = 5 };
+
+// The window is a four-sided pyramid from the player's eyes around Link, ending
+// just in front of Link: on the board it is a hole of a fixed size around Link.
+static void WindowPlanes(const SohDioramaFrame* frame, Plane planes[kWindowPlanes]) {
+    const SohVector3 eye = frame->viewer;
+    SohVector3 middle = frame->link;
+    middle.y += kWindowMiddle;
+    SohVector3 offset = Subtract(middle, eye);
+    float distance = fmaxf(sqrtf(Dot(offset, offset)), 1.0f);
+    SohVector3 forward = Normalize(offset, Vector(0.0f, -1.0f, 0.0f));
+    SohVector3 right = Normalize(Cross(forward, Vector(0.0f, 1.0f, 0.0f)), Vector(1.0f, 0.0f, 0.0f));
+    SohVector3 up = Cross(right, forward);
+    planes[0] = PlaneThrough(eye, Subtract(Scale(forward, kWindowSide / distance), right));
+    planes[1] = PlaneThrough(eye, Add(Scale(forward, kWindowSide / distance), right));
+    planes[2] = PlaneThrough(eye, Subtract(Scale(forward, kWindowAbove / distance), up));
+    planes[3] = PlaneThrough(eye, Add(Scale(forward, kWindowBelow / distance), up));
+    SohVector3 towards = TowardsViewer(frame);
+    planes[4] = PlaneThrough(Add(frame->link, Scale(towards, kWindowGap)), towards);
+}
+
+int SohDiorama_IsInWindow(const SohDioramaFrame* frame, SohVector3 point) {
+    Plane planes[kWindowPlanes];
+    WindowPlanes(frame, planes);
+    for (int index = 0; index < kWindowPlanes; index++) {
+        if (Dot(planes[index].normal, point) + planes[index].offset < 0.0f) {
+            return 0;
+        }
     }
-    float lowest = fminf(a.y, fminf(b.y, c.y));
-    if (normal.y < 0.0f && lowest > frame->link.y + kCeilingHeight) {
-        return SOH_DIORAMA_CEILING;
-    }
-    return SOH_DIORAMA_FLOOR;
+    return 1;
 }
 
 // Every corner is inside the crop box.
@@ -480,18 +574,23 @@ static int AppendTriangles(const Polygon* polygon, float triangles[][3][SOH_DIOR
     return count;
 }
 
-// The part in front of Link that may stay: below a low height for a wall, else
-// below the line of sight from the player's eyes to Link's feet.
-static Polygon KeepBelowView(const SohDioramaFrame* frame, SohDioramaSurface surface, const Polygon* front,
-                             SohVector3 towards) {
-    if (surface == SOH_DIORAMA_WALL) {
-        return ClipBy(front, Vector(0.0f, -1.0f, 0.0f), frame->link.y + kWallHeight);
+// What is left of `polygon` around the window, or -1 when the window misses it.
+static int CutWindow(const SohDioramaFrame* frame, const Polygon* polygon,
+                     float triangles[][3][SOH_DIORAMA_ATTRIBUTES]) {
+    Plane planes[kWindowPlanes];
+    WindowPlanes(frame, planes);
+    Polygon inside = *polygon;
+    int count = 0;
+    for (int index = 0; index < kWindowPlanes; index++) {
+        Plane plane = planes[index];
+        Polygon outside = ClipBy(&inside, Scale(plane.normal, -1.0f), -plane.offset);
+        inside = ClipBy(&inside, plane.normal, plane.offset);
+        if (inside.count == 0) {
+            return -1;
+        }
+        count = AppendTriangles(&outside, triangles, count);
     }
-    SohVector3 offset = Subtract(frame->viewer, frame->link);
-    float level = fmaxf(offset.x * towards.x + offset.z * towards.z, 1.0f);
-    float slope = fmaxf((offset.y - kSightHeight) / level, 0.1f);
-    SohVector3 normal = Vector(towards.x * slope, -1.0f, towards.z * slope);
-    return ClipBy(front, normal, frame->link.y + kSightHeight - normal.x * frame->link.x - normal.z * frame->link.z);
+    return count;
 }
 
 SohDioramaClipResult SohDiorama_ClipTriangle(const SohDioramaFrame* frame, int isRoom,
@@ -499,11 +598,10 @@ SohDioramaClipResult SohDiorama_ClipTriangle(const SohDioramaFrame* frame, int i
                                              float triangles[][3][SOH_DIORAMA_ATTRIBUTES], int* triangleCount) {
     *triangleCount = 0;
     int cutsAway = isRoom && frame->cutawayEnabled;
-    int insideBox = IsInsideBox(frame, corners);
-    if (insideBox && !cutsAway) {
-        return SOH_DIORAMA_UNCHANGED;
+    if (cutsAway && IsCeiling(frame, WorldOf(corners[0]), WorldOf(corners[1]), WorldOf(corners[2]))) {
+        return SOH_DIORAMA_DROPPED;
     }
-
+    int insideBox = IsInsideBox(frame, corners);
     Polygon polygon = TriangleOf(corners);
     if (!insideBox) {
         polygon = ClipToHeights(frame, ClipToSides(frame, polygon));
@@ -511,28 +609,81 @@ SohDioramaClipResult SohDiorama_ClipTriangle(const SohDioramaFrame* frame, int i
     if (polygon.count == 0) {
         return SOH_DIORAMA_DROPPED;
     }
-    if (!cutsAway) {
-        *triangleCount = AppendTriangles(&polygon, triangles, 0);
-        return SOH_DIORAMA_CLIPPED;
+    int cutCount = cutsAway ? CutWindow(frame, &polygon, triangles) : -1;
+    if (cutCount >= 0) {
+        *triangleCount = cutCount;
+        return cutCount > 0 ? SOH_DIORAMA_CLIPPED : SOH_DIORAMA_DROPPED;
     }
+    if (insideBox) {
+        return SOH_DIORAMA_UNCHANGED;
+    }
+    *triangleCount = AppendTriangles(&polygon, triangles, 0);
+    return SOH_DIORAMA_CLIPPED;
+}
 
-    SohDioramaSurface surface =
-        SohDiorama_SurfaceOf(frame, WorldOf(corners[0]), WorldOf(corners[1]), WorldOf(corners[2]));
-    if (surface == SOH_DIORAMA_CEILING) {
-        return SOH_DIORAMA_DROPPED;
+// Which of the board's four sides a point is on, as bits.
+static int SidesTouched(const SohDioramaFrame* frame, SohVector3 point) {
+    int sides = 0;
+    sides |= fabsf(point.x - frame->boxMin.x) < kOnSide ? 1 : 0;
+    sides |= fabsf(point.x - frame->boxMax.x) < kOnSide ? 2 : 0;
+    sides |= fabsf(point.z - frame->boxMin.z) < kOnSide ? 4 : 0;
+    sides |= fabsf(point.z - frame->boxMax.z) < kOnSide ? 8 : 0;
+    return sides;
+}
+
+// The corner below `corner` on the base's top.
+static void DropToBase(const SohDioramaFrame* frame, const float clipFromGame[16], const float* corner, float* below) {
+    memcpy(below, corner, sizeof(float) * SOH_DIORAMA_ATTRIBUTES);
+    float drop = frame->boxMin.y - corner[SOH_DIORAMA_WORLD + 1];
+    below[SOH_DIORAMA_WORLD + 1] = frame->boxMin.y;
+    for (int axis = 0; axis < 4; axis++) {
+        below[SOH_DIORAMA_CLIP + axis] += clipFromGame[4 + axis] * drop;
     }
-    // Split where Link stands: all of the far part stays.
-    SohVector3 towards = TowardsViewer(frame);
-    float linkDistance = towards.x * frame->link.x + towards.z * frame->link.z;
-    Polygon back = ClipBy(&polygon, Vector(-towards.x, 0.0f, -towards.z), linkDistance);
-    Polygon front = ClipBy(&polygon, towards, -linkDistance);
-    Polygon kept = { .count = 0 };
-    if (front.count > 0) {
-        kept = KeepBelowView(frame, surface, &front, towards);
+}
+
+static void Shade(float* corner) {
+    for (int channel = 0; channel < 3; channel++) {
+        corner[SOH_DIORAMA_COLOR + channel] *= kCutSideShade;
     }
-    *triangleCount = AppendTriangles(&back, triangles, 0);
-    *triangleCount = AppendTriangles(&kept, triangles, *triangleCount);
-    return *triangleCount > 0 ? SOH_DIORAMA_CLIPPED : SOH_DIORAMA_DROPPED;
+}
+
+int SohDiorama_AddCutSides(const SohDioramaFrame* frame, const float clipFromGame[16],
+                           float triangles[][3][SOH_DIORAMA_ATTRIBUTES], int count) {
+    const size_t size = sizeof(float) * SOH_DIORAMA_ATTRIBUTES;
+    const int groundCount = count;
+    for (int triangle = 0; triangle < groundCount; triangle++) {
+        for (int edge = 0; edge < 3; edge++) {
+            const float* from = triangles[triangle][edge];
+            const float* to = triangles[triangle][(edge + 1) % 3];
+            int isOnSide = (SidesTouched(frame, WorldOf(from)) & SidesTouched(frame, WorldOf(to))) != 0;
+            if (!isOnSide || count + 2 > SOH_DIORAMA_MAX_TRIANGLES) {
+                continue;
+            }
+            float corners[4][SOH_DIORAMA_ATTRIBUTES]; // from, to, and the two below
+            memcpy(corners[0], from, size);
+            memcpy(corners[1], to, size);
+            DropToBase(frame, clipFromGame, from, corners[2]);
+            DropToBase(frame, clipFromGame, to, corners[3]);
+            for (int index = 0; index < 4; index++) {
+                Shade(corners[index]);
+            }
+            memcpy(triangles[count][0], corners[0], size);
+            memcpy(triangles[count][1], corners[2], size);
+            memcpy(triangles[count][2], corners[1], size);
+            memcpy(triangles[count + 1][0], corners[1], size);
+            memcpy(triangles[count + 1][1], corners[2], size);
+            memcpy(triangles[count + 1][2], corners[3], size);
+            count += 2;
+        }
+    }
+    return count;
+}
+
+// Ground faces up; anything else has no inside to show where it is cut.
+static int IsGround(const float corners[3][SOH_DIORAMA_ATTRIBUTES]) {
+    SohVector3 a = WorldOf(corners[0]);
+    SohVector3 normal = Cross(Subtract(WorldOf(corners[1]), a), Subtract(WorldOf(corners[2]), a));
+    return Normalize(normal, Vector(0.0f, 0.0f, 1.0f)).y >= kSteepNormal;
 }
 
 // --- The engine's side -------------------------------------------------------
@@ -541,15 +692,14 @@ SohDioramaClipResult SohDiorama_ClipTriangle(const SohDioramaFrame* frame, int i
 static struct {
     int any;
     SohVector3 low, high;
-    int anyFloor;
-    float floorHeight;
+    SohDioramaGround ground;
 } sMeasure;
 
 void SohDiorama_BeginPass(void) {
     if (sMeasure.any) {
         gSohDioramaArea.roomMin = sMeasure.low;
         gSohDioramaArea.roomMax = sMeasure.high;
-        gSohDioramaArea.floorHeight = sMeasure.anyFloor ? sMeasure.floorHeight : sMeasure.low.y;
+        gSohDioramaArea.floorHeight = SohDiorama_GroundHeight(&sMeasure.ground, gSohDioramaArea.link.y);
         gSohDioramaArea.measured = 1;
     }
     memset(&sMeasure, 0, sizeof(sMeasure));
@@ -567,24 +717,30 @@ static void MeasureTriangle(const SohDioramaFrame* frame, const float corners[3]
         sMeasure.high = Vector(fmaxf(sMeasure.high.x, point.x), fmaxf(sMeasure.high.y, point.y),
                                fmaxf(sMeasure.high.z, point.z));
     }
-    // Only the part over the board counts for the floor.
+    if (!IsGround(corners)) {
+        return;
+    }
+    // Only the part over the board counts for the ground.
     Polygon shown = ClipToSides(frame, TriangleOf(corners));
-    for (int index = 0; index < shown.count; index++) {
-        float height = shown.corners[index][SOH_DIORAMA_WORLD + 1];
-        if (!sMeasure.anyFloor || height < sMeasure.floorHeight) {
-            sMeasure.anyFloor = 1;
-            sMeasure.floorHeight = height;
-        }
+    for (int corner = 2; corner < shown.count; corner++) {
+        SohVector3 a = WorldOf(shown.corners[0]), b = WorldOf(shown.corners[corner - 1]);
+        SohVector3 c = WorldOf(shown.corners[corner]);
+        SohVector3 cross = Cross(Subtract(b, a), Subtract(c, a));
+        SohDiorama_AddGround(&sMeasure.ground, frame->link.y, fminf(a.y, fminf(b.y, c.y)), fabsf(cross.y) * 0.5f);
     }
 }
 
-int SohDiorama_DrawTriangle(int slot, int isRoom, const float corners[3][SOH_DIORAMA_ATTRIBUTES],
+int SohDiorama_DrawTriangle(int slot, int isRoom, const float clipFromGame[16], const float corners[3][SOH_DIORAMA_ATTRIBUTES],
                             float triangles[][3][SOH_DIORAMA_ATTRIBUTES], int* triangleCount) {
     const SohDioramaFrame* frame = &gSohDioramaFrames[slot & 1];
     if (isRoom) {
         MeasureTriangle(frame, corners);
     }
-    return SohDiorama_ClipTriangle(frame, isRoom, corners, triangles, triangleCount);
+    SohDioramaClipResult result = SohDiorama_ClipTriangle(frame, isRoom, corners, triangles, triangleCount);
+    if (isRoom && result == SOH_DIORAMA_CLIPPED && IsGround(corners)) {
+        *triangleCount = SohDiorama_AddCutSides(frame, clipFromGame, triangles, *triangleCount);
+    }
+    return result;
 }
 
 void SohDiorama_ReportLink(int scene, int room, float x, float y, float z, float cameraX, float cameraZ) {
@@ -630,6 +786,11 @@ int SohDiorama_EngineRate(float displayRate) {
 
 short SohDiorama_BinaryAngle(float radians) {
     return (short)(int)lroundf(remainderf(radians, 2.0f * kPi) * 32767.0f / kPi);
+}
+
+int SohDiorama_HidesFixture(float x, float y, float z) {
+    const SohDioramaFrame* frame = &gSohDioramaFrames[0];
+    return frame->cutawayEnabled && SohDiorama_IsInWindow(frame, Vector(x, y, z));
 }
 
 int SohDiorama_IsOnBoard(float x, float y, float z) {

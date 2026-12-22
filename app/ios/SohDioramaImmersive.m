@@ -25,8 +25,8 @@ extern void SohIos_RequestMemoryTrim(const char* why);
 extern void SohIos_VrNote(const char* what, const char* detail);
 extern float SohVR_GetEyeBudget(void);
 
-static const float kOverlayWidth = 0.95f; // the HUD, metres
-static const float kScreenWidth = 1.3f;   // menus and painted rooms, metres
+static const float kOverlayWidth = 0.8f;  // the HUD, metres
+static const float kScreenWidth = 1.1f;   // menus and painted rooms, metres
 static const double kLongestStep = 0.1;   // seconds
 static const double kEngineTimeout = 0.25;  // publish again if the engine never answers, seconds
 static const double kPairWait = 0.008;      // at most this long for a fresh pair, seconds
@@ -45,6 +45,7 @@ typedef struct Published {
     unsigned int sequence; // 0 when empty
     ar_device_anchor_t anchor;
     SohDioramaPlacement placement;
+    SohDioramaRegion region;
     BOOL hasBoard; // false until there is an area to show
 } Published;
 
@@ -238,7 +239,8 @@ static simd_float4x4 CompositorProjection(cp_drawable_t drawable, size_t viewInd
         SohDiorama_PublishView(&gSohDioramaFrames[slot]);
         gSohVREyeVPValid = 1;
     }
-    _published[sequence % kPublishedCount] = (Published){ sequence, anchor, _player.board.placement, _player.board.placed };
+    _published[sequence % kPublishedCount] = (Published){ sequence, anchor, _player.board.placement, _player.board.region,
+                                                             _player.board.placed };
     _publishedTime = now;
     gSohVRPoseSeq = sequence;
 }
@@ -302,6 +304,10 @@ static simd_float4x4 CompositorProjection(cp_drawable_t drawable, size_t viewInd
     // the system adjusts them to the newest one. A flat panel can use that.
     ar_device_anchor_t anchor = showsBoard ? published->anchor : liveAnchor;
     SohDioramaPlacement placement = showsBoard ? published->placement : _player.board.placement;
+    SohDioramaRegion region = { 0 };
+    if (showsBoard) {
+        region = published->region;
+    }
     cp_drawable_set_device_anchor(drawable, anchor);
     simd_float4x4 roomFromDevice = ar_device_anchor_get_origin_from_anchor_transform(anchor);
 
@@ -323,11 +329,12 @@ static simd_float4x4 CompositorProjection(cp_drawable_t drawable, size_t viewInd
             [_renderer drawBoardWithEncoder:encoder
                                        view:view
                                   placement:placement
+                                     region:region
                                  eyeTexture:_eyeTextures[eye]
                                depthTexture:_eyeDepths[eye]];
         }
         if (_player.hasSeat && isKnown) {
-            [self drawPanelWithEncoder:encoder view:view placement:placement isFlat:isFlat];
+            [self drawPanelWithEncoder:encoder view:view placement:placement region:region isFlat:isFlat];
         }
         [encoder endEncoding];
     }
@@ -338,13 +345,14 @@ static simd_float4x4 CompositorProjection(cp_drawable_t drawable, size_t viewInd
 - (void)drawPanelWithEncoder:(id<MTLRenderCommandEncoder>)encoder
                         view:(SohDioramaView)view
                    placement:(SohDioramaPlacement)placement
+                      region:(SohDioramaRegion)region
                       isFlat:(BOOL)isFlat {
     id<MTLTexture> texture = isFlat ? _eyeTextures[0] : _hudTexture;
     if (texture == nil) {
         return;
     }
     float roomFromPanel[16];
-    SohDiorama_PanelPose(placement, _player.seatEyes, isFlat ? kScreenWidth : kOverlayWidth,
+    SohDiorama_PanelPose(placement, region, _player.seatEyes, isFlat ? kScreenWidth : kOverlayWidth,
                          (float)texture.width / (float)texture.height, roomFromPanel);
     [_renderer drawPanelWithEncoder:encoder
                                view:view

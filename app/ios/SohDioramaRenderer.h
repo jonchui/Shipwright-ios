@@ -31,6 +31,7 @@ typedef NS_ENUM(NSInteger, SohDioramaPanelStyle) {
 - (void)drawBoardWithEncoder:(nonnull id<MTLRenderCommandEncoder>)encoder
                         view:(SohDioramaView)view
                    placement:(SohDioramaPlacement)placement
+                      region:(SohDioramaRegion)region
                   eyeTexture:(nonnull id<MTLTexture>)eyeTexture
                 depthTexture:(nonnull id<MTLTexture>)depthTexture;
 

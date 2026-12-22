@@ -38,7 +38,7 @@ static const float kQuarterTurn = 1.5707963f;
 // --- Placing the board -------------------------------------------------------
 
 static void TestRoomFromGame(void) {
-    const SohDioramaRegion region = { { 100.0f, 50.0f, -200.0f }, 500.0f };
+    const SohDioramaRegion region = { { 100.0f, 50.0f, -200.0f }, 500.0f, 300.0f, 400.0f };
     const struct {
         float heading, width;
         SohVector3 game, room;
@@ -69,7 +69,7 @@ static void TestInitialPlacement(void) {
         Expect(Near(atan2f(placement.center.x - eyes.x, placement.center.z - eyes.z), look, 1e-3f),
                "InitialPlacement is ahead", row);
         // What the game camera looks along leads away from the player.
-        SohDioramaRegion region = { { 0.0f, 0.0f, 0.0f }, 500.0f };
+        SohDioramaRegion region = { { 0.0f, 0.0f, 0.0f }, 500.0f, 500.0f, 400.0f };
         float matrix[16];
         SohDiorama_RoomFromGame(placement, region, matrix);
         SohVector3 ahead = { sinf(camera) * 100.0f, 0.0f, cosf(camera) * 100.0f };
@@ -94,14 +94,20 @@ static void TestFollow(void) {
                     axisRows[row].expected, 1e-3f),
                "FollowAxis", row);
     }
-    const float sizeRows[][3] = {
-        { 100.0f, 200.0f, 250.0f }, { 900.0f, 700.0f, 450.0f }, { 20000.0f, 10.0f, 600.0f }
+    const float sizeRows[][4] = {
+        // extent, longer extent, reach, expected
+        { 1000, 1328, 350, 500 },   // a room is shown whole
+        { 100, 900, 350, 120 },     // but never as a sliver
+        { 7000, 7000, 350, 350 },   // a large area in part
+        { 500, 7000, 350, 250 },    // and no wider than it is
+        { 2000, 2000, 600, 1000 },
     };
-    for (int row = 0; row < 3; row++) {
-        Expect(Near(SohDiorama_HalfSideForRoom(sizeRows[row][0], sizeRows[row][1]), sizeRows[row][2], 1e-3f),
-               "HalfSideForRoom", row);
+    for (int row = 0; row < 5; row++) {
+        Expect(Near(SohDiorama_HalfExtent(sizeRows[row][0], sizeRows[row][1], sizeRows[row][2]), sizeRows[row][3],
+                    1e-3f),
+               "HalfExtent", row);
     }
-    const float heightRows[][3] = { { 0.0f, -100.0f, -100.0f }, { 0.0f, -4000.0f, -260.0f }, { 0.0f, 50.0f, 0.0f } };
+    const float heightRows[][3] = { { 0.0f, -100.0f, -100.0f }, { 0.0f, -4000.0f, -600.0f }, { 0.0f, 50.0f, 0.0f } };
     for (int row = 0; row < 3; row++) {
         Expect(Near(SohDiorama_BaseHeight(heightRows[row][0], heightRows[row][1]), heightRows[row][2], 1e-3f),
                "BaseHeight", row);
@@ -113,7 +119,7 @@ static void TestFollow(void) {
     area.link = (SohVector3){ 1000.0f, 0.0f, 0.0f };
     area.roomMin = (SohVector3){ -5000.0f, 0.0f, -5000.0f };
     area.roomMax = (SohVector3){ 5000.0f, 0.0f, 5000.0f };
-    SohDioramaRegion region = { { 0.0f, 0.0f, 0.0f }, 600.0f };
+    SohDioramaRegion region = { { 0.0f, 0.0f, 0.0f }, 350.0f, 350.0f, 280.0f };
     Expect(Near(SohDiorama_FollowRegion(region, &area, 0.01f, 1).center.x, 1000.0f, 1e-3f), "FollowRegion snaps", 0);
     float step = SohDiorama_FollowRegion(region, &area, 0.01f, 0).center.x;
     Expect(step > 0.0f && step < 200.0f, "FollowRegion glides", 0);
@@ -136,7 +142,7 @@ static void TestEyeMatrix(void) {
     }
 
     SohDioramaPlacement placement = { target, 0.7f, 0.8f };
-    SohDioramaRegion region = { { 300.0f, 20.0f, -40.0f }, 400.0f };
+    SohDioramaRegion region = { { 300.0f, 20.0f, -40.0f }, 400.0f, 400.0f, 320.0f };
     float roomFromGame[16], projection[16], matrix[16];
     SohDiorama_RoomFromGame(placement, region, roomFromGame);
     SohDiorama_Projection(-1.0f, 1.0f, -1.0f, 1.0f, 0.1f, 8.0f, projection);
@@ -233,6 +239,20 @@ static float AreaOf(float corners[3][SOH_DIORAMA_ATTRIBUTES]) {
     return 0.5f * sqrtf(x * x + y * y + z * z);
 }
 
+// Non-zero when a triangle covers `point`, which is in its plane.
+static int Covers(float corners[3][SOH_DIORAMA_ATTRIBUTES], SohVector3 point) {
+    float whole = AreaOf(corners), parts = 0.0f;
+    for (int index = 0; index < 3; index++) {
+        float part[3][SOH_DIORAMA_ATTRIBUTES];
+        memcpy(part, corners, sizeof(part));
+        part[index][0] = point.x;
+        part[index][1] = point.y;
+        part[index][2] = point.z;
+        parts += AreaOf(part);
+    }
+    return whole > 1e-3f && parts < whole * 1.001f;
+}
+
 static void TestClipTriangle(void) {
     const SohDioramaFrame frame = TestFrame();
     const struct {
@@ -240,30 +260,26 @@ static void TestClipTriangle(void) {
         int isRoom;
         SohVector3 points[3];
         SohDioramaClipResult result;
-        float area;    // of what is drawn, when clipped
-        float highest; // nothing drawn is above this, when clipped
+        float area; // of what is drawn, when clipped
     } rows[] = {
-        { "an actor inside", 0, { { 0, 0, 0 }, { 10, 0, 0 }, { 0, 10, 0 } }, SOH_DIORAMA_UNCHANGED, 0, 0 },
-        { "an actor in front of Link", 0, { { 0, 50, 100 }, { 10, 50, 100 }, { 0, 90, 100 } },
-          SOH_DIORAMA_UNCHANGED, 0, 0 },
-        { "an actor off the board", 0, { { 600, 0, 0 }, { 700, 0, 0 }, { 600, 10, 0 } }, SOH_DIORAMA_DROPPED, 0, 0 },
+        { "an actor inside", 0, { { 0, 0, 0 }, { 10, 0, 0 }, { 0, 10, 0 } }, SOH_DIORAMA_UNCHANGED, 0 },
+        { "an actor in front of Link", 0, { { 0, 50, 100 }, { 10, 50, 100 }, { 0, 90, 100 } }, SOH_DIORAMA_UNCHANGED,
+          0 },
+        { "an actor off the board", 0, { { 600, 0, 0 }, { 700, 0, 0 }, { 600, 10, 0 } }, SOH_DIORAMA_DROPPED, 0 },
         { "an actor half off the edge", 0, { { 400, 0, 0 }, { 600, 0, 0 }, { 400, 100, 0 } }, SOH_DIORAMA_CLIPPED,
-          7500, 100 },
+          7500 },
         { "ground wider than the board", 1, { { -5000, 0, 5000 }, { 5000, 0, 5000 }, { 0, 0, -9000 } },
-          SOH_DIORAMA_CLIPPED, 1000000, 0 },
-        { "a wall behind Link", 1, { { -100, 0, -300 }, { 100, 0, -300 }, { 0, 400, -300 } }, SOH_DIORAMA_CLIPPED,
-          40000, 400 },
-        { "a wall in front of Link", 1, { { -100, 0, 300 }, { 100, 0, 300 }, { 0, 400, 300 } }, SOH_DIORAMA_CLIPPED,
-          3519, 18 },
-        { "a lintel in front of Link", 1, { { -100, 200, 300 }, { 100, 200, 300 }, { 0, 400, 300 } },
-          SOH_DIORAMA_DROPPED, 0, 0 },
-        { "a ceiling", 1, { { -100, 300, -300 }, { 100, 300, -300 }, { 0, 300, -100 } }, SOH_DIORAMA_DROPPED, 0, 0 },
-        { "a ledge behind Link", 1, { { -100, 300, -100 }, { 100, 300, -100 }, { 0, 300, -300 } },
-          SOH_DIORAMA_CLIPPED, 20000, 300 },
-        { "a roof over the line of sight", 1, { { -100, 300, 200 }, { 100, 300, 200 }, { 0, 300, 100 } },
-          SOH_DIORAMA_DROPPED, 0, 0 },
-        { "a step below the line of sight", 1, { { -100, 100, 400 }, { 100, 100, 400 }, { 0, 100, 300 } },
-          SOH_DIORAMA_CLIPPED, 10000, 100 },
+          SOH_DIORAMA_CLIPPED, 1000000 },
+        { "a wall behind Link", 1, { { -100, 0, -300 }, { 100, 0, -300 }, { 0, 400, -300 } }, SOH_DIORAMA_UNCHANGED,
+          0 },
+        { "a low wall in front of Link", 1, { { -100, 0, 300 }, { 100, 0, 300 }, { 0, 100, 300 } },
+          SOH_DIORAMA_UNCHANGED, 0 },
+        { "a house beside the line of sight", 1, { { 200, 0, 300 }, { 400, 0, 300 }, { 300, 400, 300 } },
+          SOH_DIORAMA_UNCHANGED, 0 },
+        { "a lamp right in the line of sight", 1, { { -10, 225, 300 }, { 10, 225, 300 }, { 0, 240, 300 } },
+          SOH_DIORAMA_DROPPED, 0 },
+        { "a ceiling", 1, { { -100, 300, -300 }, { 100, 300, -300 }, { 0, 300, -100 } }, SOH_DIORAMA_DROPPED, 0 },
+        { "a ledge", 1, { { -100, 300, -100 }, { 100, 300, -100 }, { 0, 300, -300 } }, SOH_DIORAMA_UNCHANGED, 0 },
     };
     for (int row = 0; row < (int)(sizeof(rows) / sizeof(rows[0])); row++) {
         float corners[3][SOH_DIORAMA_ATTRIBUTES], triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
@@ -271,7 +287,6 @@ static void TestClipTriangle(void) {
         MakeCorners(rows[row].points, corners);
         SohDioramaClipResult result = SohDiorama_ClipTriangle(&frame, rows[row].isRoom, corners, triangles, &count);
         Expect(result == rows[row].result, rows[row].name, row);
-        Expect(count <= SOH_DIORAMA_MAX_TRIANGLES, "ClipTriangle fits its buffer", row);
         if (result != SOH_DIORAMA_CLIPPED) {
             continue;
         }
@@ -282,25 +297,108 @@ static void TestClipTriangle(void) {
                 const float* corner = triangles[triangle][index];
                 Expect(corner[0] >= -500.1f && corner[0] <= 500.1f && corner[2] >= -500.1f && corner[2] <= 500.1f,
                        "ClipTriangle stays on the board", row);
-                Expect(corner[1] <= rows[row].highest + 0.1f, "ClipTriangle's height", row);
                 Expect(Near(corner[9], corner[0] * 9 + corner[1] * 2 + corner[2] + 7, 0.1f + fabsf(corner[9]) * 1e-3f),
                        "ClipTriangle interpolates", row);
             }
         }
         Expect(Near(area, rows[row].area, rows[row].area * 0.01f + 1.0f), "ClipTriangle's area", row);
     }
+}
 
-    SohDioramaFrame whole = frame;
-    whole.cutawayEnabled = 0;
+// A wall between the player and Link has a hole just where Link is seen.
+static void TestWindow(void) {
+    SohDioramaFrame frame = TestFrame();
+    const SohVector3 wall[3] = { { -400, 0, 300 }, { 400, 0, 300 }, { 0, 700, 300 } };
+    const struct {
+        SohVector3 point;
+        int isOpen;
+    } rows[] = {
+        { { 0, 235, 300 }, 1 },    // towards Link's middle
+        { { 40, 235, 300 }, 1 },   // beside Link
+        { { 0, 100, 300 }, 0 },    // below
+        { { 0, 400, 300 }, 0 },    // above
+        { { 150, 235, 300 }, 0 },  // well to the side
+        { { -150, 235, 300 }, 0 },
+    };
     float corners[3][SOH_DIORAMA_ATTRIBUTES], triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
     int count = 0;
-    const SohVector3 wall[3] = { { -100, 0, 300 }, { 100, 0, 300 }, { 0, 400, 300 } };
     MakeCorners(wall, corners);
-    Expect(SohDiorama_ClipTriangle(&whole, 1, corners, triangles, &count) == SOH_DIORAMA_UNCHANGED,
+    Expect(SohDiorama_ClipTriangle(&frame, 1, corners, triangles, &count) == SOH_DIORAMA_CLIPPED, "a wall is cut", 0);
+    Expect(count <= SOH_DIORAMA_MAX_TRIANGLES, "the cut wall fits its buffer", 0);
+    for (int row = 0; row < 6; row++) {
+        int covered = 0;
+        for (int triangle = 0; triangle < count; triangle++) {
+            covered |= Covers(triangles[triangle], rows[row].point);
+        }
+        Expect(covered == !rows[row].isOpen, "the window in the wall", row);
+        Expect(SohDiorama_IsInWindow(&frame, rows[row].point) == rows[row].isOpen, "IsInWindow", row);
+    }
+    Expect(!SohDiorama_IsInWindow(&frame, (SohVector3){ 0, 20, -50 }), "nothing behind Link is in the window", 0);
+    frame.cutawayEnabled = 0;
+    Expect(SohDiorama_ClipTriangle(&frame, 1, corners, triangles, &count) == SOH_DIORAMA_UNCHANGED,
            "the cutaway can be turned off", 0);
 }
 
 // --- The engine's side -------------------------------------------------------
+
+static void TestGroundHeight(void) {
+    const struct {
+        const char* name;
+        float heights[3], areas[3];
+        float expected;
+    } rows[] = {
+        { "no ground: Link's height", { 0, 0, 0 }, { 0, 0, 0 }, 100 },
+        { "one floor", { 90, 95, 98 }, { 10, 10, 10 }, 90 },
+        { "a pond below the ground", { 100, 20, 100 }, { 80, 10, 10 }, 20 },
+        { "a narrow shaft below the ground", { 100, -800, 100 }, { 80, 1, 19 }, 100 },
+        { "Link on a balcony", { 100, -300, 100 }, { 20, 70, 10 }, -300 },
+        { "ground out of reach", { -9000, 100, 9000 }, { 80, 10, 80 }, 100 },
+    };
+    for (int row = 0; row < 6; row++) {
+        SohDioramaGround ground = { 0 };
+        for (int index = 0; index < 3; index++) {
+            SohDiorama_AddGround(&ground, 100.0f, rows[row].heights[index], rows[row].areas[index]);
+        }
+        Expect(Near(SohDiorama_GroundHeight(&ground, 100.0f), rows[row].expected, 1e-3f), rows[row].name, row);
+    }
+}
+
+static const float kIdentity[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
+static void TestAddCutSides(void) {
+    const SohDioramaFrame frame = TestFrame(); // 1000 wide, its base at boxMin.y
+    const float depth = 40.0f - frame.boxMin.y;
+    const struct {
+        const char* name;
+        SohVector3 points[3];
+        int added;
+        float area;
+    } rows[] = {
+        { "ground away from the edge", { { 0, 40, 0 }, { 0, 40, 10 }, { 10, 40, 0 } }, 0, 0 },
+        { "ground touching the edge in a point", { { 500, 40, 0 }, { 0, 40, 0 }, { 0, 40, 10 } }, 0, 0 },
+        { "ground cut along one side", { { 500, 40, 0 }, { 0, 40, 0 }, { 500, 40, 100 } }, 2, 100 * depth },
+        { "ground at a corner", { { 500, 40, 500 }, { 500, 40, 400 }, { 400, 40, 500 } }, 4, 200 * depth },
+    };
+    for (int row = 0; row < 4; row++) {
+        float triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
+        MakeCorners(rows[row].points, triangles[0]);
+        for (int index = 0; index < 3; index++) { // as the identity matrix would place them
+            memcpy(&triangles[0][index][SOH_DIORAMA_CLIP], &triangles[0][index][SOH_DIORAMA_WORLD], 3 * sizeof(float));
+        }
+        int count = SohDiorama_AddCutSides(&frame, kIdentity, triangles, 1);
+        Expect(count == 1 + rows[row].added, rows[row].name, row);
+        float area = 0.0f;
+        for (int triangle = 1; triangle < count; triangle++) {
+            area += AreaOf(triangles[triangle]);
+            for (int index = 0; index < 3; index++) {
+                const float* corner = triangles[triangle][index];
+                Expect(Near(corner[SOH_DIORAMA_CLIP + 1], corner[SOH_DIORAMA_WORLD + 1], 1e-3f),
+                       "AddCutSides moves the clip position too", row);
+            }
+        }
+        Expect(Near(area, rows[row].area, 1.0f), "AddCutSides reaches the base", row);
+    }
+}
 
 static void TestMeasure(void) {
     gSohDioramaFrames[0] = gSohDioramaFrames[1] = TestFrame();
@@ -314,9 +412,9 @@ static void TestMeasure(void) {
     const SohVector3 ground[3] = { { -5000, 0, 5000 }, { 5000, 0, 5000 }, { 0, 0, -9000 } };
     const SohVector3 pit[3] = { { 2000, -900, 0 }, { 2100, -900, 0 }, { 2000, -900, 100 } };
     MakeCorners(ground, corners);
-    SohDiorama_DrawTriangle(0, 1, corners, triangles, &count);
+    SohDiorama_DrawTriangle(0, 1, kIdentity, corners, triangles, &count);
     MakeCorners(pit, corners);
-    SohDiorama_DrawTriangle(0, 1, corners, triangles, &count);
+    SohDiorama_DrawTriangle(0, 1, kIdentity, corners, triangles, &count);
     SohDiorama_BeginPass();
     Expect(gSohDioramaArea.measured, "the area is measured", 0);
     Expect(Near(gSohDioramaArea.roomMin.x, -5000.0f, 1.0f) && Near(gSohDioramaArea.roomMin.z, -9000.0f, 1.0f),
@@ -402,7 +500,9 @@ static void TestPanelPose(void) {
     for (int row = 0; row < 3; row++) {
         SohDioramaPlacement placement = { rows[row].center, 1.0f, 0.8f };
         float pose[16];
-        SohDiorama_PanelPose(placement, rows[row].eyes, 0.9f, 1.5f, pose);
+        const SohDioramaRegion region = { { 0, 0, 0 }, 400, 400, 320 }; // 0.32 m tall
+        SohDiorama_PanelPose(placement, region, rows[row].eyes, 0.9f, 1.5f, pose);
+        Expect(pose[13] - pose[5] > rows[row].center.y + 0.32f, "PanelPose stands above the level", row);
         SohVector3 middle = { pose[12], pose[13], pose[14] }, normal = { pose[8], pose[9], pose[10] };
         SohVector3 toEyes = { rows[row].eyes.x - middle.x, rows[row].eyes.y - middle.y, rows[row].eyes.z - middle.z };
         float length = sqrtf(toEyes.x * toEyes.x + toEyes.y * toEyes.y + toEyes.z * toEyes.z);
@@ -469,6 +569,8 @@ static void TestStepPlayer(void) {
 }
 
 int main(void) {
+    TestGroundHeight();
+    TestAddCutSides();
     TestStepPlayer();
     TestEngineRate();
     TestUpdateBoard();
@@ -480,6 +582,7 @@ int main(void) {
     TestEyeMatrix();
     TestGrab();
     TestClipTriangle();
+    TestWindow();
     TestMeasure();
     printf("diorama: %d checks, %d failures\n", sChecks, sFailures);
     return sFailures == 0 ? 0 : 1;

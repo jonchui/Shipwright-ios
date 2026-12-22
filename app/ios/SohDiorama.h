@@ -27,13 +27,14 @@ typedef struct SohVector3 {
 typedef struct SohDioramaPlacement {
     SohVector3 center; // the middle of the base's top, metres
     float heading;     // turn of game space about the vertical, radians
-    float width;       // the board's side, metres
+    float width;       // the board's longer side, metres
 } SohDioramaPlacement;
 
-// The part of the game world on the board: an upright square column.
+// The part of the game world on the board: an upright box.
 typedef struct SohDioramaRegion {
     SohVector3 center; // game units; y is the height resting on the base's top
-    float halfSide;    // game units
+    float halfX, halfZ; // game units; the longer one spans the board's width
+    float height;       // game units shown above the base
 } SohDioramaRegion;
 
 // What the interpreter needs to crop and cut one published frame.
@@ -52,14 +53,15 @@ typedef struct SohDioramaArea {
     float cameraHeading;  // the game camera's, radians
     int measured;         // roomMin/roomMax hold a measurement
     SohVector3 roomMin, roomMax; // of the room geometry
-    float floorHeight;    // the lowest room geometry on the board
+    float floorHeight;    // the lowest ground of any size on the board
 } SohDioramaArea;
 
 // --- Shared state (defined in SohDiorama.c) ----------------------------------
 
 extern volatile int gSohDioramaMode;       // non-zero while the diorama is shown
 extern volatile int gSohDioramaCullingOn;  // testing only: keep the camera's culling
-extern volatile int gSohDioramaCutawayOn;  // non-zero: cut walls away
+extern volatile int gSohDioramaCutawayOn;  // non-zero: open a window to Link
+extern volatile float gSohDioramaReach;    // game units shown on each side of Link in a large area
 extern volatile int gSohDioramaViewValid;  // the two below hold a view
 extern volatile float gSohDioramaViewHeading; // viewer -> board in game space, radians
 extern volatile float gSohDioramaViewPitch;   // how far down the viewer looks, radians
@@ -78,13 +80,29 @@ SohVector3 SohDiorama_GamePointFromRoom(SohDioramaPlacement placement, SohDioram
 // camera's view direction leads away from the player.
 SohDioramaPlacement SohDiorama_InitialPlacement(SohVector3 eyes, float lookHeading, float cameraHeading);
 
-// How big a region shows a room of this extent: all of a small room, a window
-// that follows Link in a large one.
-float SohDiorama_HalfSideForRoom(float extentX, float extentZ);
+// Half the board's extent along an axis of a room: all of a room up to twice
+// `reach` across its longer side, else at most `reach` on each side of Link.
+float SohDiorama_HalfExtent(float extent, float longerExtent, float reach);
+
+// The size of what is on the board, metres.
+SohVector3 SohDiorama_BoardSize(SohDioramaPlacement placement, SohDioramaRegion region);
 
 // The region's centre along one axis: on Link, but never past the room's edge,
 // and the middle of a room smaller than the region.
 float SohDiorama_FollowAxis(float link, float roomMin, float roomMax, float halfSide);
+
+// How much ground there is at each height near Link.
+enum { SOH_DIORAMA_GROUND_LEVELS = 64 };
+typedef struct SohDioramaGround {
+    float areas[SOH_DIORAMA_GROUND_LEVELS];
+    float lowest[SOH_DIORAMA_GROUND_LEVELS];
+} SohDioramaGround;
+
+void SohDiorama_AddGround(SohDioramaGround* ground, float linkHeight, float height, float area);
+
+// The lowest level with a fair share of the ground, so that a shaft does not
+// lift the whole room off the base. Link's height when there is no ground.
+float SohDiorama_GroundHeight(const SohDioramaGround* ground, float linkHeight);
 
 // The height resting on the base: the lowest floor shown, within reach of Link.
 float SohDiorama_BaseHeight(float linkHeight, float floorHeight);
@@ -107,7 +125,8 @@ void SohDiorama_UpdateBoard(SohDioramaBoard* board, const SohDioramaArea* area, 
 
 // The pose of the flat panel (HUD, dialogue, menus): beyond the board and above
 // it, facing the eyes. Its x and y axes are scaled to half its width and height.
-void SohDiorama_PanelPose(SohDioramaPlacement placement, SohVector3 eyes, float width, float aspect,
+// It starts above whatever `region` shows; an empty region has it stand low.
+void SohDiorama_PanelPose(SohDioramaPlacement placement, SohDioramaRegion region, SohVector3 eyes, float width, float aspect,
                           float roomFromPanel[16]);
 
 // The crop box and cutaway inputs for one frame.
@@ -170,7 +189,7 @@ enum {
     SOH_DIORAMA_COLOR = 9,
     SOH_DIORAMA_ATTRIBUTES = 13,
     SOH_DIORAMA_MAX_CORNERS = 14,
-    SOH_DIORAMA_MAX_TRIANGLES = 24,
+    SOH_DIORAMA_MAX_TRIANGLES = 96,
 };
 
 typedef enum SohDioramaClipResult {
@@ -179,32 +198,34 @@ typedef enum SohDioramaClipResult {
     SOH_DIORAMA_CLIPPED,   // draw the triangles returned instead
 } SohDioramaClipResult;
 
-// How a piece of room geometry gives way to the view of Link.
-typedef enum SohDioramaSurface {
-    SOH_DIORAMA_FLOOR,   // kept below the line of sight to Link
-    SOH_DIORAMA_WALL,    // cut low in front of Link
-    SOH_DIORAMA_CEILING, // never shown: it is only ever seen from behind
-} SohDioramaSurface;
-
 // The part of a convex polygon where normal.p + offset >= 0.
 int SohDiorama_ClipPolygon(const float corners[][SOH_DIORAMA_ATTRIBUTES], int count, SohVector3 normal, float offset,
                            float clipped[][SOH_DIORAMA_ATTRIBUTES]);
 
-SohDioramaSurface SohDiorama_SurfaceOf(const SohDioramaFrame* frame, SohVector3 a, SohVector3 b, SohVector3 c);
+// Non-zero for a point between the player and Link, in the window kept clear.
+int SohDiorama_IsInWindow(const SohDioramaFrame* frame, SohVector3 point);
 
-// Crops a triangle to the board and, for room geometry, cuts away what stands
-// between the player and Link.
+// Crops a triangle to the board. Room geometry also loses its ceilings and what
+// stands in the window between the player and Link; the rest stays whole. (The
+// walls around a room need no cutting: the game draws only their inner faces.)
 SohDioramaClipResult SohDiorama_ClipTriangle(const SohDioramaFrame* frame, int isRoom,
                                              const float corners[3][SOH_DIORAMA_ATTRIBUTES],
                                              float triangles[][3][SOH_DIORAMA_ATTRIBUTES], int* triangleCount);
+
+// Where the board's edge cuts through ground, adds the side of the cut, from the
+// ground down to the base, to the `count` triangles that are left of the ground.
+// `clipFromGame` is the matrix their clip positions were made with. The new count.
+int SohDiorama_AddCutSides(const SohDioramaFrame* frame, const float clipFromGame[16],
+                           float triangles[][3][SOH_DIORAMA_ATTRIBUTES], int count);
 
 // --- The engine's side -------------------------------------------------------
 
 // Starts measuring the room anew, publishing what the last pass measured.
 void SohDiorama_BeginPass(void);
 
-// ClipTriangle for the frame in pose slot `slot`, measuring room geometry.
-int SohDiorama_DrawTriangle(int slot, int isRoom, const float corners[3][SOH_DIORAMA_ATTRIBUTES],
+// ClipTriangle for the frame in pose slot `slot`, measuring room geometry and
+// adding the sides of cut ground.
+int SohDiorama_DrawTriangle(int slot, int isRoom, const float clipFromGame[16], const float corners[3][SOH_DIORAMA_ATTRIBUTES],
                             float triangles[][3][SOH_DIORAMA_ATTRIBUTES], int* triangleCount);
 
 // Link's position and the game camera, once per game tick.
@@ -221,6 +242,9 @@ int SohDiorama_EngineRate(float displayRate);
 
 // Radians as the game's 16-bit angle.
 short SohDiorama_BinaryAngle(float radians);
+
+// Non-zero for scenery at a point where the window to Link has been cut.
+int SohDiorama_HidesFixture(float x, float y, float z);
 
 // Non-zero for an actor on the board or near its edge.
 int SohDiorama_IsOnBoard(float x, float y, float z);

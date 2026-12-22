@@ -38,10 +38,11 @@ it, the renderer shared by headset and simulator, and the simulator's preview.
      void GfxSpMovememF3dex2(uint8_t index, uint8_t offset, const void* data);
 --- a/libultraship/src/fast/interpreter.cpp
 +++ b/libultraship/src/fast/interpreter.cpp
-@@ -1794,7 +1794,105 @@
+@@ -1793,7 +1793,110 @@
+         }
      }
      memcpy(res, tmp, sizeof(tmp));
- }
++}
 +
 +#ifdef __IOS__
 +// SOH_IOS (overlay 0070): the tabletop diorama. The eye passes of overlay 0031
@@ -52,7 +53,7 @@ it, the renderer shared by headset and simulator, and the simulator's preview.
 +
 +static bool sSohDioramaInRoom = false;   // between the room's sentinels (overlay 0072)
 +static bool sSohDioramaEmitting = false; // drawing pieces that are already cropped
- 
++
 +struct SohDioramaCorner {
 +    float world[3];
 +    bool onBoard; // placed by an eye matrix
@@ -112,7 +113,12 @@ it, the renderer shared by headset and simulator, and the simulator's preview.
 +
 +    float triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
 +    int triangleCount = 0;
-+    const int result = SohDiorama_DrawTriangle(gSohVRPairSlot, sSohDioramaInRoom, corners, triangles, &triangleCount);
++    float clipFromGame[16];
++    for (int element = 0; element < 16; element++) {
++        clipFromGame[element] = gSohVREyeVP[gSohVRPairSlot & 1][sSoh3DEye == 2 ? 1 : 0][element];
++    }
++    const int result =
++        SohDiorama_DrawTriangle(gSohVRPairSlot, sSohDioramaInRoom, clipFromGame, corners, triangles, &triangleCount);
 +    if (result == SOH_DIORAMA_UNCHANGED) {
 +        return false;
 +    }
@@ -138,13 +144,12 @@ it, the renderer shared by headset and simulator, and the simulator's preview.
 +    }
 +    sSohDioramaEmitting = false;
 +    return true;
-+}
+ }
 +#endif
-+
+ 
  void Interpreter::CalculateNormalDir(const F3DLight_t* light, float coeffs[3]) {
      float light_dir[3] = { light->dir[0] / 127.0f, light->dir[1] / 127.0f, light->dir[2] / 127.0f };
- 
-@@ -2263,6 +2361,18 @@
+@@ -2263,6 +2366,18 @@
          d->z = z;
          d->w = w;
  
@@ -163,7 +168,7 @@ it, the renderer shared by headset and simulator, and the simulator's preview.
          if (mRsp->geometry_mode & G_FOG) {
              if (fabsf(w) < 0.001f) {
                  // To avoid division by zero
-@@ -2280,6 +2390,11 @@
+@@ -2280,6 +2395,11 @@
          } else {
              d->color.a = v->cn[3];
          }
@@ -175,7 +180,7 @@ it, the renderer shared by headset and simulator, and the simulator's preview.
      }
  }
  
-@@ -2305,6 +2420,12 @@
+@@ -2305,6 +2425,12 @@
  
      // if (rand()%2) return;
  
@@ -188,7 +193,7 @@ it, the renderer shared by headset and simulator, and the simulator's preview.
      if (v1->clip_rej & v2->clip_rej & v3->clip_rej) {
          // The whole triangle lies outside the visible area
          return;
-@@ -3884,7 +4005,15 @@
+@@ -3884,7 +4010,15 @@
          } else {
              g_exec_stack.closeDisp();
          }
@@ -204,7 +209,7 @@ it, the renderer shared by headset and simulator, and the simulator's preview.
      return false;
  }
  
-@@ -5759,6 +5888,12 @@
+@@ -5759,6 +5893,12 @@
      mRenderingState.viewport = {};
      mRenderingState.scissor = {};
  

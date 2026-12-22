@@ -24,7 +24,7 @@ extern int SohDioramaPreview_Warp(int entrance);
 extern void SohDioramaPreview_CountActors(int* drawn, int* total);
 
 static const int kWidth = 1280, kHeight = 960;
-static const float kTanX = 0.62f, kTanY = 0.465f;
+static const float kTanX = 0.96f, kTanY = 0.72f; // about 88 by 72 degrees
 static const float kEyeOffset = 0.032f; // half the distance between the eyes, metres
 static const SohVector3 kEyes = { 0.0f, 1.2f, 0.0f };
 static const float kLookHeading = 3.14159265f; // towards -z
@@ -44,7 +44,7 @@ static void EyePose(int eye, float roomFromEye[16]) {
     SohVector3 position = { kEyes.x + offset, kEyes.y, kEyes.z };
     SohVector3 target = sPlayer.board.placement.center;
     target.x += offset;
-    target.y += 0.12f;
+    target.y += 0.22f; // so that the panel shows too
     SohDiorama_LookAt(position, target, roomFromEye);
 }
 
@@ -197,11 +197,17 @@ static NSString* Shoot(NSString* name) {
         [renderer drawBoardWithEncoder:encoder
                                   view:view
                              placement:placement
+                                region:sPlayer.board.region
                             eyeTexture:eyeTexture
                           depthTexture:depthTexture];
     }
     if (panel != nil) {
-        SohDiorama_PanelPose(placement, kEyes, 0.9f, (float)panel.width / (float)panel.height, roomFromPanel);
+        SohDioramaRegion region = sPlayer.board.region;
+        if (isFlat) {
+            region.halfX = 0.0f; // nothing on the base
+        }
+        SohDiorama_PanelPose(placement, region, kEyes, isFlat ? 1.1f : 0.8f,
+                             (float)panel.width / (float)panel.height, roomFromPanel);
         [renderer drawPanelWithEncoder:encoder
                                   view:view
                          roomFromPanel:SohDioramaMatrix(roomFromPanel)
@@ -223,11 +229,12 @@ static NSString* Describe(void) {
     SohDioramaArea area = gSohDioramaArea;
     return [NSString
         stringWithFormat:@"ok on=%d flat=%d valid=%d scene=%d room=%d link=%.0f,%.0f,%.0f measured=%d "
-                         @"size=%.0fx%.0f floor=%.0f region=%.0f,%.0f,%.0f half=%.0f board=%.2f,%.2f,%.2f heading=%.2f width=%.2f actors=%d/%d view=%.2f,%.2f",
+                         @"size=%.0fx%.0f floor=%.0f region=%.0f,%.0f,%.0f half=%.0fx%.0f height=%.0f board=%.2f,%.2f,%.2f heading=%.2f width=%.2f actors=%d/%d view=%.2f,%.2f",
                          gSohDioramaMode, gSohVRPairFlat, area.valid, area.scene, area.room, area.link.x, area.link.y,
                          area.link.z, area.measured, area.roomMax.x - area.roomMin.x, area.roomMax.z - area.roomMin.z,
                          area.floorHeight, sPlayer.board.region.center.x, sPlayer.board.region.center.y, sPlayer.board.region.center.z,
-                         sPlayer.board.region.halfSide, sPlayer.board.placement.center.x,
+                         sPlayer.board.region.halfX,
+                         sPlayer.board.region.halfZ, sPlayer.board.region.height, sPlayer.board.placement.center.x,
                          sPlayer.board.placement.center.y, sPlayer.board.placement.center.z,
                          sPlayer.board.placement.heading, sPlayer.board.placement.width, drawn, total, gSohDioramaViewHeading, gSohDioramaViewPitch];
 }
@@ -249,6 +256,10 @@ NSString* SohDioramaPreview_HandleCommand(NSArray<NSString*>* arguments) {
     }
     if ([command isEqualToString:@"cut"]) {
         gSohDioramaCutawayOn = value.intValue;
+        return @"ok";
+    }
+    if ([command isEqualToString:@"reach"]) {
+        gSohDioramaReach = value.floatValue;
         return @"ok";
     }
     if ([command isEqualToString:@"turn"]) {

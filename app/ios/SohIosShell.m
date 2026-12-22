@@ -3648,7 +3648,17 @@ static void SohIos_StartConsoleBridge(BOOL force) {
         memset(&addr, 0, sizeof(addr));
         addr.sin_family = AF_INET;
         addr.sin_addr.s_addr = INADDR_ANY;
-        addr.sin_port = htons(8765);
+        int port = 8765;
+#if TARGET_OS_SIMULATOR
+        // The simulator shares the Mac's ports, where 8765 may be taken, and the
+        // Mac is the only one that needs to reach it.
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        const char* wantedPort = getenv("SOH_CONSOLE_PORT");
+        if (wantedPort != NULL && atoi(wantedPort) > 0) {
+            port = atoi(wantedPort);
+        }
+#endif
+        addr.sin_port = htons(port);
         BOOL bound = NO;
         for (int i = 0; i < 10 && !bound; i++) { // bind retry (predecessor pattern)
             bound = bind(srv, (struct sockaddr*)&addr, sizeof(addr)) == 0;
@@ -3661,7 +3671,7 @@ static void SohIos_StartConsoleBridge(BOOL force) {
             close(srv);
             return;
         }
-        NSLog(@"[SohIosShell] console bridge listening on :8765");
+        NSLog(@"[SohIosShell] console bridge listening on :%d", port);
         for (;;) {
             int cli = accept(srv, NULL, NULL);
             if (cli < 0) {

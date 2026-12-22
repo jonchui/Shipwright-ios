@@ -112,16 +112,18 @@ static float DecodesColor(id<MTLTexture> texture, SohDioramaView view) {
 }
 
 // The base: a slab a little wider than the area, just under its lowest floor.
-static simd_float4x4 RoomFromBase(SohDioramaPlacement placement) {
-    const SohDioramaRegion unitRegion = { { 0.0f, 0.0f, 0.0f }, 1.0f };
+static simd_float4x4 RoomFromBase(SohDioramaPlacement placement, SohDioramaRegion region) {
+    SohDioramaRegion centered = region;
+    centered.center = (SohVector3){ 0.0f, 0.0f, 0.0f };
     float roomFromBoard[16];
-    SohDiorama_RoomFromGame(placement, unitRegion, roomFromBoard);
-    float halfThickness = kBaseThickness / placement.width; // in units of the half side
+    SohDiorama_RoomFromGame(placement, centered, roomFromBoard);
+    float longer = fmaxf(region.halfX, region.halfZ);
+    float unitsPerMetre = 2.0f * longer / placement.width;
     simd_float4x4 boardFromBox = matrix_identity_float4x4;
-    boardFromBox.columns[0].x = 1.0f + kBaseMargin;
-    boardFromBox.columns[1].y = halfThickness;
-    boardFromBox.columns[2].z = 1.0f + kBaseMargin;
-    boardFromBox.columns[3].y = -halfThickness - 2.0f * kBaseSink / placement.width;
+    boardFromBox.columns[0].x = region.halfX + longer * kBaseMargin;
+    boardFromBox.columns[1].y = 0.5f * kBaseThickness * unitsPerMetre;
+    boardFromBox.columns[2].z = region.halfZ + longer * kBaseMargin;
+    boardFromBox.columns[3].y = -(0.5f * kBaseThickness + kBaseSink) * unitsPerMetre;
     return simd_mul(SohDioramaMatrix(roomFromBoard), boardFromBox);
 }
 
@@ -186,11 +188,12 @@ static float DistanceInFront(simd_float4x4 eyeFromRoom, SohVector3 point) {
 - (void)drawBoardWithEncoder:(id<MTLRenderCommandEncoder>)encoder
                         view:(SohDioramaView)view
                    placement:(SohDioramaPlacement)placement
+                      region:(SohDioramaRegion)region
                   eyeTexture:(id<MTLTexture>)eyeTexture
                 depthTexture:(id<MTLTexture>)depthTexture {
     [encoder setDepthStencilState:_nearestWins];
 
-    simd_float4x4 clipFromBox = simd_mul(view.clipFromEye, simd_mul(view.eyeFromRoom, RoomFromBase(placement)));
+    simd_float4x4 clipFromBox = simd_mul(view.clipFromEye, simd_mul(view.eyeFromRoom, RoomFromBase(placement, region)));
     [encoder setRenderPipelineState:_basePipeline];
     [encoder setVertexBytes:&clipFromBox length:sizeof(clipFromBox) atIndex:0];
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:kBoxVertexCount];

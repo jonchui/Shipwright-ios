@@ -7,15 +7,19 @@ enhancements). The board is seen from another side, where they would be missing.
 WHAT. While the diorama is shown, an actor on the board or near its edge counts
 as inside the culling volume, whatever the camera sees, and can be Z-targeted.
 Actors farther away are culled as ever, so the cost stays that of one board.
+Scenery (ACTORCAT_BG, DOOR and PROP) standing in the window cut open between the
+player and Link is not drawn, so nothing floats where its wall is gone; enemies,
+people and items stay.
 ACTOR_EN_VIEWER is left alone: it hides by being culled. gSohDioramaCullingOn
 brings the camera's culling back, for comparing.
 
 --- a/soh/src/code/z_actor.c
 +++ b/soh/src/code/z_actor.c
-@@ -3518,6 +3518,23 @@
+@@ -3517,7 +3517,34 @@
+     return false;
  }
  // #endregion
- 
++
 +#ifdef __IOS__
 +/* SOH_IOS (overlay 0071): the diorama shows the actors near Link from a side the
 + * game's camera may not see, so on the board that camera culls nothing. Drawn
@@ -31,12 +35,22 @@ brings the camera's culling back, for comparing.
 +    }
 +    return SohDiorama_IsOnBoard(actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
 +}
++
++/* Scenery goes with the walls cut open in front of Link; whoever lives or can be
++ * picked up stays. */
++static s32 Actor_IsCutFromDiorama(Actor* actor) {
++    s32 isScenery =
++        (actor->category == ACTORCAT_BG) || (actor->category == ACTORCAT_DOOR) || (actor->category == ACTORCAT_PROP);
+ 
++    return isScenery && (gSohDioramaMode != 0) && (gSohVRFlatLatch == 0) &&
++           SohDiorama_HidesFixture(actor->world.pos.x, actor->world.pos.y, actor->world.pos.z);
++}
 +#endif
 +
  void Actor_DrawAll(PlayState* play, ActorContext* actorCtx) {
      s32 invisibleActorCounter;
      Actor* invisibleActors[INVISIBLE_ACTOR_MAX];
-@@ -3576,6 +3593,11 @@
+@@ -3576,6 +3603,16 @@
                  }
              }
  
@@ -44,11 +58,16 @@ brings the camera's culling back, for comparing.
 +            if (Actor_IsShownOnDiorama(actor)) { /* overlay 0071 */
 +                actor->flags |= ACTOR_FLAG_INSIDE_CULLING_VOLUME;
 +            }
++            if (Actor_IsCutFromDiorama(actor)) {
++                actor->isDrawn = false;
++                actor = actor->next;
++                continue;
++            }
 +#endif
              actor->isDrawn = false;
  
              if ((HREG(64) != 1) || ((HREG(65) != -1) && (HREG(65) != HREG(66))) || (HREG(71) == 0)) {
-@@ -4022,6 +4044,11 @@
+@@ -4022,6 +4059,11 @@
      s16 sp1E;
      s16 sp1C;
  
