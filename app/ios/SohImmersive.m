@@ -591,7 +591,7 @@ extern volatile int gSohVRHideBody, gSohVRBodyFollowsHead;
 extern volatile int gSohVRRollActive;
 extern volatile float gSohVRRollSeconds;
 extern volatile int gSohVRPinnedYaw, gSohVRDirectTicks, gSohVRKinematicTicks;
-extern volatile int gSohVRPadCur, gSohVRPadCMasked;
+extern volatile int gSohVRPadCur;
 // R7 verdict 9: the crash-capture reporter in SohIosShell.m. Not fatal by
 // itself -- it records a NAMED context that survives into whatever kills us.
 extern void SohIos_ReportFatalContext(const char* kind, const char* detail);
@@ -5556,7 +5556,7 @@ static NSString* sohvr_dump_room(void) {
                           "eye_height=%.1f body_yaw=%d head_yaw=%d head_valid=%d "
                           "turn_style=%s turn_deg=%.0f smooth_dps=%.0f turn_axis=%.2f snaps=%llu smooth_total=%.0f "
                           "hide_body=%d follow_head=%d pinned_yaw=%d pin_ticks=%d kine_ticks=%d "
-                          "pad_cur=0x%04x pad_c_masked=0x%04x "
+                          "pad_cur=0x%04x "
                           "ztarget=%d hop=%d roll_active=%d roll_secs=%.2f flipcam=%d flip_deg=%.0f flip_kind=%d "
                           "flip_force=%d eye_fwd=%.3f,%.3f,%.3f "
                           "flips=%llu rolls=%llu suppressed=%d stab_ticks=%d stabs=%d "
@@ -5597,7 +5597,7 @@ static NSString* sohvr_dump_room(void) {
                          gSohVRTurnAxis, (unsigned long long)sohvr_snapTurns, sohvr_turnDegTotal,
                          gSohVRHideBody, gSohVRBodyFollowsHead, gSohVRPinnedYaw,
                          gSohVRDirectTicks, gSohVRKinematicTicks,
-                         (unsigned)gSohVRPadCur, (unsigned)gSohVRPadCMasked,
+                         (unsigned)gSohVRPadCur,
                          gSohVRZTarget, gSohVRHopKind, gSohVRRollActive, sohvr_roll_seconds(), sohvr_flipCam,
                          sohvr_flipAngle * (180.0f / (float)M_PI), sohvr_flipKind,
                          sohvr_flipForce, sohvr_eyeFwd[0].x, sohvr_eyeFwd[0].y, sohvr_eyeFwd[0].z,

@@ -214,11 +214,8 @@ volatile float gSohVRRollSeconds = 0.0f;
 volatile int gSohVRPinnedYaw = 0;
 volatile int gSohVRDirectTicks = 0;
 volatile int gSohVRKinematicTicks = 0;
-// The pad the GAME sees this tick, and the C bits the right stick had set
-// (overlay 0039 rev3). A turn that leaves pad_c_masked non-zero while pad_cur's
-// C bits stay clear is the 1.0.1.3 wedge, asserted rather than felt.
+// The pad the GAME sees this tick (overlay 0039).
 volatile int gSohVRPadCur = 0;
-volatile int gSohVRPadCMasked = 0;
 
 // AUDIO LIVENESS (overlay 0044, VR R3). 1.0.1.3 shipped silent on the Vision
 // Pro with no crash and no log line, and nothing in the round's diff touched

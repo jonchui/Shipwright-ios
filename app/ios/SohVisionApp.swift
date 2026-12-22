@@ -625,7 +625,7 @@ struct SohVRSettingsView: View {
                         Slider(value: $smoothTurnSpeed, in: 30.0...360.0, step: 10.0)
                     }
                 }
-                Text("The right stick turns you. Hold the right grip and the stick becomes the C-buttons.")
+                Text("On a gamepad, left and right on the D-pad turn you, and the right stick is the yellow C buttons. On PS VR2 Sense controllers, the right stick turns you.")
                     .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Link's body follows your head", isOn: $bodyFollowsHead)
                 Toggle("Backflip/Roll camera", isOn: $flipCam)
@@ -954,6 +954,7 @@ struct SohControlsGuide: View {
         Control(gamepad: "R2 or R1", nintendo: "R", use: "Raise the shield, once you have one equipped"),
         Control(gamepad: "Right stick left, down, right", nintendo: "C buttons (yellow)", use: "Use the item set there"),
         Control(gamepad: "Right stick up", nintendo: "C up", use: "Look around, or talk to Navi"),
+        Control(gamepad: "D-pad left, right", nintendo: "VR only", use: "Turn around"),
         Control(gamepad: "L1", nintendo: "L", use: "Show or hide the map"),
         Control(gamepad: "L3 (press the left stick)", nintendo: "Diorama only", use: "Zoom: close, wide, far, whole map"),
         Control(gamepad: "R3 (press the right stick)", nintendo: "Diorama only", use: "Put the board back in front of you"),
