@@ -1,0 +1,41 @@
+Overlay patch 0075: SAVE GAME BUTTON -- the app's own button asks for a save,
+and the game thread makes it, under the same conditions as an autosave.
+SohIosShell.m sets the request and reads the result.
+
+--- a/soh/soh/Enhancements/QoL/Autosave.cpp
++++ b/soh/soh/Enhancements/QoL/Autosave.cpp
+@@ -76,11 +76,34 @@
+     }
+ }
+ 
++// The app's Save Game button (SohIosShell.m). The values are SohSaveResult in SohIosShell.h.
++extern "C" {
++volatile int gSohSaveRequested = 0;
++volatile int gSohSaveResult = 0;
++}
++static constexpr int SAVE_RESULT_SAVED = 1;
++static constexpr int SAVE_RESULT_REFUSED = 2;
++
++static void SaveButton_HandleRequest() {
++    if (gSohSaveRequested == 0) {
++        return;
++    }
++    gSohSaveRequested = 0;
++    if (!Autosave_CanSave() || GameInteractor::IsGameplayPaused()) {
++        gSohSaveResult = SAVE_RESULT_REFUSED;
++        return;
++    }
++    Play_PerformSave(gPlayState);
++    lastSaveTimestamp = GetUnixTimestamp();
++    gSohSaveResult = SAVE_RESULT_SAVED;
++}
++
+ static void RegisterAutosave() {
+     lastSaveTimestamp = GetUnixTimestamp();
+     COND_HOOK(GameInteractor::OnLoadGame, CVAR_AUTOSAVE_VALUE,
+               [](uint32_t fileNme) { lastSaveTimestamp = GetUnixTimestamp(); });
+     COND_HOOK(GameInteractor::OnGameFrameUpdate, CVAR_AUTOSAVE_VALUE, Autosave_IntervalSave);
++    COND_HOOK(GameInteractor::OnGameFrameUpdate, true, SaveButton_HandleRequest);
+     COND_HOOK(GameInteractor::OnExitGame, CVAR_AUTOSAVE_VALUE, [](int32_t fileNum) { Autosave_SoftResetSave(); });
+ }
+ 

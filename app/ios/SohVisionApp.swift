@@ -904,6 +904,37 @@ private final class SohDioramaPinches {
     }
 }
 
+/// Saves the game, then says for a moment whether that worked.
+struct SohSaveGameButton: View {
+    private enum Phase: String {
+        case ready = "Save Game"
+        case saving = "Saving…"
+        case saved = "Saved"
+        case refused = "Can't save now"
+    }
+
+    @State private var phase = Phase.ready
+
+    var body: some View {
+        Button(phase.rawValue, systemImage: phase == .saved ? "checkmark" : "square.and.arrow.down") {
+            Task { await save() }
+        }
+        .disabled(phase == .saving)
+    }
+
+    @MainActor private func save() async {
+        phase = .saving
+        SohIos_RequestSave()
+        for _ in 0..<20 where SohIos_GetSaveResult() == SOH_SAVE_PENDING {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        SohIos_CancelSave()
+        phase = SohIos_GetSaveResult() == SOH_SAVE_SAVED ? .saved : .refused
+        try? await Task.sleep(for: .seconds(2))
+        phase = .ready
+    }
+}
+
 /// Which gamepad button is which N64 button. The layout itself is in SohDirectPad.h: keep the two in step.
 struct SohControlsGuide: View {
     private struct Control: Identifiable {
@@ -954,7 +985,8 @@ struct SohControlsGuide: View {
                     }
                 }
                 Section("Saving and skipping") {
-                    Text("Save: press Options, then Square, choose Yes and press Cross. The game also saves by itself "
+                    Text("Save: tap Save Game under the window, or press Options, then Square, choose Yes and press "
+                         + "Cross. You come back at the last entrance you used. The game also saves by itself "
                          + "about every 3 minutes of play.")
                     Text("Skip talking: hold Square. Most scenes are skipped for you.")
                 }
@@ -1012,6 +1044,7 @@ struct SohRootView: View {
                     // live in the gear sheet below; for the full menu, tap
                     // "Exit 3D", change it in 2D (fully touch-interactive), and
                     // tap "3D" again — the transition is seamless.
+                    SohSaveGameButton()
                     Button("Controls", systemImage: "gamecontroller.fill") { model.showControls = true }
                     Button {
                         model.showSettings = true

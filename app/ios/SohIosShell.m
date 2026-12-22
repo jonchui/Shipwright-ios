@@ -1737,7 +1737,7 @@ static void SohIos_SeedDefaultsOnce(void) {
         }
     }
     int version = CVarGetInteger("gSohIos.DefaultsVersion", 0);
-    if (version >= 5) {
+    if (version >= 6) {
         return;
     }
     if (version < 1) {
@@ -1773,9 +1773,13 @@ static void SohIos_SeedDefaultsOnce(void) {
     if (version < 5) {
         SohIos_SeedPlayDefaults();
     }
-    CVarSetInteger("gSohIos.DefaultsVersion", 5);
+    // v6: a loaded save starts at the last entrance, not in Link's house.
+    if (version < 6) {
+        CVarSetInteger("gEnhancements.RememberSaveLocation", 1);
+    }
+    CVarSetInteger("gSohIos.DefaultsVersion", 6);
     CVarSave();
-    NSLog(@"[SohIosShell] defaults seeded v5 (autosave, scene skips)");
+    NSLog(@"[SohIosShell] defaults seeded v6 (autosave, scene skips, save location)");
 }
 
 void SohIos_FlushConfig(const char* why) {
@@ -3104,6 +3108,22 @@ void SohIos_ToggleMenuKey(void) {
     }
 }
 
+extern volatile int gSohSaveRequested; // overlay 0075
+extern volatile int gSohSaveResult;
+
+void SohIos_RequestSave(void) {
+    gSohSaveResult = SOH_SAVE_PENDING;
+    gSohSaveRequested = 1;
+}
+
+SohSaveResult SohIos_GetSaveResult(void) {
+    return (SohSaveResult)gSohSaveResult;
+}
+
+void SohIos_CancelSave(void) {
+    gSohSaveRequested = 0;
+}
+
 void SohIos_SetAudioAnchorStatus(int s) {
     extern volatile int gSohAudioAnchorStatus;
     gSohAudioAnchorStatus = s;
@@ -3301,6 +3321,13 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
     if ([cmd isEqualToString:@"menu"]) {
         SohIos_ToggleMenuKey(); // direct-toggle in 3D, esc injection in 2D
         return @"ok (toggled)";
+    }
+    if ([cmd isEqualToString:@"save"]) {
+        SohIos_RequestSave();
+        return @"ok";
+    }
+    if ([cmd isEqualToString:@"saveresult"]) {
+        return [NSString stringWithFormat:@"ok %d", (int)SohIos_GetSaveResult()];
     }
     if ([cmd isEqualToString:@"audio"]) {
         extern volatile int gSohAudioAnchorStatus; // 0 unset / 1 ok / 2 threw

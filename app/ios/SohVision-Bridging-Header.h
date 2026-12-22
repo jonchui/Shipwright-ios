@@ -4,6 +4,7 @@
 #import "SohImmersive.h"
 #import "SohDioramaImmersive.h"
 #import "SohHostViewController.h"
+#import "SohIosShell.h"
 
 #ifdef __cplusplus
 extern "C"

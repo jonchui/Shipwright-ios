@@ -21,6 +21,17 @@ void SohIos_OnWindowCreated(struct SDL_Window* window);
 // running, and on every target that does not build SohSense.m.
 void SohVR_SenseFlatPump(void);
 
+// The Save Game button: a real save, made by the game thread (overlay 0075).
+typedef enum SohSaveResult {
+    SOH_SAVE_PENDING,
+    SOH_SAVE_SAVED,
+    SOH_SAVE_REFUSED, // no file is loaded, or the game is paused, in a scene or talking
+} SohSaveResult;
+void SohIos_RequestSave(void);
+SohSaveResult SohIos_GetSaveResult(void);
+// So that a request the game never got to is not carried out later.
+void SohIos_CancelSave(void);
+
 #ifdef __cplusplus
 }
 #endif
