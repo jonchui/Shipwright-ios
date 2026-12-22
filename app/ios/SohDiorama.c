@@ -649,6 +649,22 @@ static void Shade(float* corner) {
     }
 }
 
+// Adds what the window to Link leaves of a triangle; nothing when out of space.
+static int AppendAroundWindow(const SohDioramaFrame* frame, const float corners[3][SOH_DIORAMA_ATTRIBUTES],
+                              float triangles[][3][SOH_DIORAMA_ATTRIBUTES], int count) {
+    float pieces[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
+    Polygon polygon = TriangleOf(corners);
+    int pieceCount = frame->cutawayEnabled ? CutWindow(frame, &polygon, pieces) : -1;
+    if (pieceCount < 0) {
+        pieceCount = AppendTriangles(&polygon, pieces, 0);
+    }
+    if (count + pieceCount > SOH_DIORAMA_MAX_TRIANGLES) {
+        return count;
+    }
+    memcpy(triangles[count], pieces, sizeof(pieces[0]) * (size_t)pieceCount);
+    return count + pieceCount;
+}
+
 int SohDiorama_AddCutSides(const SohDioramaFrame* frame, const float clipFromGame[16],
                            float triangles[][3][SOH_DIORAMA_ATTRIBUTES], int count) {
     const size_t size = sizeof(float) * SOH_DIORAMA_ATTRIBUTES;
@@ -658,7 +674,7 @@ int SohDiorama_AddCutSides(const SohDioramaFrame* frame, const float clipFromGam
             const float* from = triangles[triangle][edge];
             const float* to = triangles[triangle][(edge + 1) % 3];
             int isOnSide = (SidesTouched(frame, WorldOf(from)) & SidesTouched(frame, WorldOf(to))) != 0;
-            if (!isOnSide || count + 2 > SOH_DIORAMA_MAX_TRIANGLES) {
+            if (!isOnSide) {
                 continue;
             }
             float corners[4][SOH_DIORAMA_ATTRIBUTES]; // from, to, and the two below
@@ -669,13 +685,15 @@ int SohDiorama_AddCutSides(const SohDioramaFrame* frame, const float clipFromGam
             for (int index = 0; index < 4; index++) {
                 Shade(corners[index]);
             }
-            memcpy(triangles[count][0], corners[0], size);
-            memcpy(triangles[count][1], corners[2], size);
-            memcpy(triangles[count][2], corners[1], size);
-            memcpy(triangles[count + 1][0], corners[1], size);
-            memcpy(triangles[count + 1][1], corners[2], size);
-            memcpy(triangles[count + 1][2], corners[3], size);
-            count += 2;
+            float halves[2][3][SOH_DIORAMA_ATTRIBUTES];
+            memcpy(halves[0][0], corners[0], size);
+            memcpy(halves[0][1], corners[2], size);
+            memcpy(halves[0][2], corners[1], size);
+            memcpy(halves[1][0], corners[1], size);
+            memcpy(halves[1][1], corners[2], size);
+            memcpy(halves[1][2], corners[3], size);
+            count = AppendAroundWindow(frame, halves[0], triangles, count);
+            count = AppendAroundWindow(frame, halves[1], triangles, count);
         }
     }
     return count;

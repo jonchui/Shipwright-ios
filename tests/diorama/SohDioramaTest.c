@@ -404,6 +404,25 @@ static void TestAddCutSides(void) {
     }
 }
 
+// The side below a high roof cut by the board's edge must not hide Link.
+static void TestCutSidesLeaveTheWindow(void) {
+    const SohDioramaFrame frame = TestFrame();
+    const SohVector3 roof[3] = { { -400, 390, 500 }, { 400, 390, 500 }, { 0, 390, 400 } };
+    const float share = 500.0f / (frame.viewer.z - frame.link.z);
+    const SohVector3 inSight = { 0, 35.0f + (frame.viewer.y - 35.0f) * share, 500 };
+    const SohVector3 beside = { 250, inSight.y, 500 };
+    float triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
+    MakeCorners(roof, triangles[0]);
+    int count = SohDiorama_AddCutSides(&frame, kIdentity, triangles, 1);
+    int hidesLink = 0, hidesBeside = 0;
+    for (int triangle = 1; triangle < count; triangle++) {
+        hidesLink |= Covers(triangles[triangle], inSight);
+        hidesBeside |= Covers(triangles[triangle], beside);
+    }
+    Expect(!hidesLink, "AddCutSides leaves the window to Link open", 0);
+    Expect(hidesBeside, "AddCutSides still closes the side beside it", 0);
+}
+
 static void TestMeasure(void) {
     gSohDioramaFrames[0] = gSohDioramaFrames[1] = TestFrame();
     float corners[3][SOH_DIORAMA_ATTRIBUTES], triangles[SOH_DIORAMA_MAX_TRIANGLES][3][SOH_DIORAMA_ATTRIBUTES];
@@ -575,6 +594,7 @@ static void TestStepPlayer(void) {
 int main(void) {
     TestGroundHeight();
     TestAddCutSides();
+    TestCutSidesLeaveTheWindow();
     TestStepPlayer();
     TestEngineRate();
     TestUpdateBoard();
