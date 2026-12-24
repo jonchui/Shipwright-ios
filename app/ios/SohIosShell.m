@@ -3382,6 +3382,15 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
             tok.count >= 2 ? [tok subarrayWithRange:NSMakeRange(1, tok.count - 1)] : @[];
         return SohVR_HandleCommand(args);
     }
+    if ([cmd isEqualToString:@"guide"]) {
+        // The walkthrough panel, `guide on` / `guide off`. The simulator has no
+        // gamepad to hold Create on, and the ornament is system chrome no
+        // injected touch reaches, so this is how the panel is opened there.
+        extern void SohGuide_Show(int on);
+        BOOL on = !(tok.count >= 2 && [tok[1].lowercaseString isEqualToString:@"off"]);
+        SohGuide_Show(on ? 1 : 0);
+        return [NSString stringWithFormat:@"ok guide %@", on ? @"on" : @"off"];
+    }
 #endif
     if ([cmd isEqualToString:@"logtail"]) {
         int lines = tok.count >= 2 ? MAX(10, MIN(400, tok[1].intValue)) : 80;

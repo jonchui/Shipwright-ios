@@ -1,0 +1,200 @@
+#if os(visionOS)
+import GameController
+import Observation
+import SwiftUI
+import WebKit
+#if canImport(GuideCore)
+import GuideCore
+#endif
+
+/// The guide's browser and whether it is showing. The browser stays alive while the panel is hidden, so it comes
+/// back on the same line of the same page.
+@MainActor @Observable
+public final class GuideModel: NSObject {
+    public static let windowID = "Guide"
+
+    public private(set) var isShown = false
+    public private(set) var isMasterQuest = false
+    public private(set) var follower = GuideFollower()
+    public private(set) var isLoading = false
+    public private(set) var canGoBack = false
+    public private(set) var canGoForward = false
+    public private(set) var problem: String?
+
+    /// Asks the app to open or close the panel; set by `guidePanelHost`
+    @ObservationIgnored var setWindow: ((Bool) -> Void)?
+    @ObservationIgnored private let readGame: @MainActor () -> GameProgress?
+    @ObservationIgnored private var ticker: Task<Void, Never>?
+    @ObservationIgnored private var hold = HoldDetector()
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var restoreScroll: Double?
+    @ObservationIgnored private var requested: URL?
+
+    @ObservationIgnored let webView: WKWebView = {
+        let configuration = WKWebViewConfiguration()
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = .all // no sound over the game
+        return WKWebView(frame: .zero, configuration: configuration)
+    }()
+
+    private static let pageKey = "guide.page", scrollKey = "guide.scroll"
+
+    /// - Parameter readGame: where the player is; nil when no game is being played
+    public init(readGame: @escaping @MainActor () -> GameProgress? = { nil }) {
+        self.readGame = readGame
+        super.init()
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        observations = [
+            webView.observe(\.isLoading) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
+            webView.observe(\.canGoBack) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
+            webView.observe(\.canGoForward) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
+        ]
+    }
+
+    private func refresh() {
+        isLoading = webView.isLoading
+        canGoBack = webView.canGoBack
+        canGoForward = webView.canGoForward
+    }
+
+    // MARK: Showing
+
+    public func toggle() { isShown ? hide() : show() }
+
+    public func show() { setWindow?(true) }
+
+    public func hide() {
+        rememberPlace()
+        setWindow?(false)
+    }
+
+    func appeared() {
+        isShown = true
+        look()
+        guard webView.url == nil, requested == nil else { return }
+        if let here = follower.here {
+            restoreScroll = here.absoluteString == UserDefaults.standard.string(forKey: Self.pageKey)
+                ? UserDefaults.standard.double(forKey: Self.scrollKey) : nil
+            load(here)
+        } else if let saved = UserDefaults.standard.string(forKey: Self.pageKey).flatMap(URL.init(string:)) {
+            restoreScroll = UserDefaults.standard.double(forKey: Self.scrollKey)
+            load(saved)
+        } else {
+            load(GuidePage.index.url())
+        }
+    }
+
+    func disappeared() {
+        isShown = false
+        rememberPlace()
+    }
+
+    /// Watches the game and the gamepad for as long as the app runs
+    func start() {
+        guard ticker == nil else { return }
+        ticker = Task { [weak self] in
+            var tick = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                if tick % 10 == 0 { self.look() }
+                self.watchPad()
+                tick += 1
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+    }
+
+    /// Hold Create / Share / View on the gamepad to show or hide the guide
+    private func watchPad() {
+        let pressed = GCController.controllers().contains { $0.extendedGamepad?.buttonOptions?.isPressed == true }
+        if hold.update(pressed: pressed, at: ProcessInfo.processInfo.systemUptime) { toggle() }
+    }
+
+    private func look() {
+        guard let game = readGame() else { return }
+        if isMasterQuest != game.isMasterQuest { isMasterQuest = game.isMasterQuest }
+        var next = follower
+        let url = next.update(game)
+        if next != follower { follower = next }
+        // Hidden and never opened, it loads nothing: opening it does (appeared)
+        if let url, isShown || webView.url != nil { load(url) }
+    }
+
+    // MARK: Pages
+
+    public func open(_ page: GuidePage) {
+        let url = page.url(masterQuest: isMasterQuest)
+        if url == follower.here { return goHere() }
+        follower.readerWentElsewhere()
+        load(url)
+    }
+
+    public func goHere() { if let url = follower.resume() { load(url) } }
+
+    func goBack() { follower.readerWentElsewhere(); webView.goBack() }
+    func goForward() { follower.readerWentElsewhere(); webView.goForward() }
+
+    func reload() {
+        if problem != nil, let requested { load(requested) } else { webView.reload() }
+    }
+
+    private func load(_ url: URL) {
+        guard webView.url != url || problem != nil else { return }
+        rememberPlace()
+        problem = nil
+        requested = url
+        webView.load(URLRequest(url: url))
+    }
+
+    private func rememberPlace() {
+        guard let url = webView.url else { return }
+        webView.evaluateJavaScript("window.scrollY") { value, _ in
+            guard let y = value as? Double else { return }
+            UserDefaults.standard.set(url.absoluteString, forKey: Self.pageKey)
+            UserDefaults.standard.set(y, forKey: Self.scrollKey)
+        }
+    }
+}
+
+extension GuideModel: WKNavigationDelegate, WKUIDelegate {
+    public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if action.navigationType == .linkActivated { follower.readerWentElsewhere() }
+        decisionHandler(.allow)
+    }
+
+    public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        problem = nil
+        if let y = restoreScroll { webView.evaluateJavaScript("window.scrollTo(0, \(y))") }
+        restoreScroll = nil
+    }
+
+    public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        report(error)
+    }
+
+    public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                        withError error: Error) {
+        report(error)
+    }
+
+    private func report(_ error: Error) {
+        // Cancelled only means another page was asked for first
+        if (error as NSError).code != NSURLErrorCancelled { problem = error.localizedDescription }
+    }
+
+    public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+
+    /// Links that want a new tab open here instead
+    public func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                        for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if action.navigationType == .linkActivated, let url = action.request.url {
+            follower.readerWentElsewhere()
+            load(url)
+        }
+        return nil
+    }
+}
+#endif

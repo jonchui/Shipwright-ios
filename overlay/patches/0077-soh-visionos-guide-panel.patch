@@ -1,0 +1,30 @@
+Overlay patch 0077: THE GUIDE PANEL, a walkthrough window beside the game
+(app/ios/guide-panel, copied from jonchui/mvps guide-panel).
+
+WHAT. The panel's Swift files (GuideBook.swift, GuideModel.swift,
+GuidePanelView.swift) join the sohvisionswift static library, the one
+flag-clean Swift target on visionOS (the soh target's warning flags break
+swiftc). GuideState.c joins the soh target, because it reads gPlayState and
+gSaveContext and needs the engine's headers. It only reads.
+
+SohVisionApp.swift and SohVision-Bridging-Header.h carry the rest of the
+wiring; this patch is only the two CMake source lists.
+
+--- a/soh/CMakeLists.txt
++++ b/soh/CMakeLists.txt
+@@ -1056,5 +1056,15 @@
+ )
+ 
+ INSTALL(FILES ${CMAKE_CURRENT_BINARY_DIR}/soh.rpx ${CMAKE_CURRENT_BINARY_DIR}/soh.wuhb DESTINATION . COMPONENT ship)
++
++endif()
+ 
++if(SOH_VISIONOS)
++    # Overlay 0077: the walkthrough panel (app/ios/guide-panel). Its Swift files
++    # join the flag-clean Swift target; GuideState.c reads the engine, so it joins soh.
++    target_sources(sohvisionswift PRIVATE
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuideCore/GuideBook.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideModel.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuidePanelView.swift")
++    target_sources(${PROJECT_NAME} PRIVATE "${SOH_IOS_SHELL_DIR}/guide-panel/Engine/GuideState.c")
+ endif()

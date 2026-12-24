@@ -1005,12 +1005,14 @@ struct SohControlsGuide: View {
 
 struct SohRootView: View {
     @ObservedObject private var model = SohAppModel.shared
+    let guide: GuideModel
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
 
     var body: some View {
         SohWindowView()
             .ignoresSafeArea()
+            .guidePanelHost(guide)
             // 3D + settings in a BOTTOM ornament, pushed fully BELOW the
             // window (the default centered ornament straddles the boundary and
             // overlaps game content).
@@ -1048,6 +1050,7 @@ struct SohRootView: View {
                     // "Exit 3D", change it in 2D (fully touch-interactive), and
                     // tap "3D" again — the transition is seamless.
                     SohSaveGameButton()
+                    GuideButton(guide: guide)
                     Button("Controls", systemImage: "gamecontroller.fill") { model.showControls = true }
                     Button {
                         model.showSettings = true
@@ -1128,12 +1131,35 @@ struct SohRootView: View {
     }
 }
 
+/// The one guide panel. A static so the remote console's `guide` command can open it too.
+@MainActor
+enum SohGuide {
+    static let model = GuideModel {
+        var state = GuideState()
+        guard GuideState_Read(&state) != 0 else { return nil }
+        return GameProgress(scene: Int(state.scene), isAdult: state.isAdult != 0,
+                            isMasterQuest: state.isMasterQuest != 0,
+                            quest: .init(rawValue: state.questItems), hasIronBoots: state.hasIronBoots != 0,
+                            hasLens: state.hasLens != 0)
+    }
+}
+
+/// The remote console's `guide on|off` (simulator builds), where no gamepad can hold Create.
+@_cdecl("SohGuide_Show")
+func SohGuide_Show(_ on: Int32) {
+    Task { @MainActor in
+        if on != 0 { SohGuide.model.show() } else { SohGuide.model.hide() }
+    }
+}
+
 @main
 struct SohVisionApp: App {
     @ObservedObject private var model = SohAppModel.shared
+    // The walkthrough panel beside the game. It reads where the player is from the engine (GuideState.c).
+    @State private var guide = SohGuide.model
     var body: some Scene {
-        WindowGroup {
-            SohRootView()
+        WindowGroup(id: "Game") {
+            SohRootView(guide: guide)
                 // Without this visionOS keeps the pad for window navigation and the game never sees it.
                 .handlesGameControllerEvents(matching: .gamepad)
         }
@@ -1254,5 +1280,8 @@ struct SohVisionApp: App {
         }
         .immersionStyle(selection: .constant(.full), in: .full)
         .upperLimbVisibility(.hidden)
+
+        // The walkthrough panel: stands beside the game window, or within reach in the diorama.
+        GuideScene(guide: guide, beside: "Game")
     }
 }

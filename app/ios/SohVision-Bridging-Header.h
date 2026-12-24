@@ -5,6 +5,7 @@
 #import "SohDioramaImmersive.h"
 #import "SohHostViewController.h"
 #import "SohIosShell.h"
+#import "guide-panel/Engine/GuideState.h"
 
 #ifdef __cplusplus
 extern "C"
