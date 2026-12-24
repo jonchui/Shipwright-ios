@@ -29,6 +29,11 @@ public final class GuideModel: NSObject {
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var restoreScroll: Double?
     @ObservationIgnored private var requested: URL?
+    @ObservationIgnored private var anchor = WindowAnchor()
+    @ObservationIgnored private var latestWindowPoint: WindowAnchor.Point?
+    @ObservationIgnored private var replaceTask: Task<Void, Never>?
+    @ObservationIgnored private var wantsShown = false
+    @ObservationIgnored private var lastReplace: TimeInterval = 0
 
     @ObservationIgnored let webView: WKWebView = {
         let configuration = WKWebViewConfiguration()
@@ -61,17 +66,51 @@ public final class GuideModel: NSObject {
 
     // MARK: Showing
 
-    public func toggle() { isShown ? hide() : show() }
+    public func toggle() { wantsShown ? hide() : show() }
 
-    public func show() { setWindow?(true) }
+    public func show() {
+        wantsShown = true
+        setWindow?(true)
+    }
 
     public func hide() {
+        wantsShown = false
         rememberPlace()
         setWindow?(false)
     }
 
+    /// The game window's place in the room, as the system reports it. Once it settles, the panel is put beside it
+    /// again, so it stays on the window's right when the window is moved.
+    func gameWindowMoved(to point: WindowAnchor.Point) {
+        latestWindowPoint = point
+        guard anchor.placedAt != nil else { return anchor.place(at: point) }
+        replaceTask?.cancel()
+        replaceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350)) // the window is still being dragged
+            guard !Task.isCancelled, let self else { return }
+            self.replaceIfMoved()
+        }
+    }
+
+    private func replaceIfMoved() {
+        guard let point = latestWindowPoint, anchor.needsPlacing(at: point) else { return }
+        anchor.place(at: point)
+        // A placing that itself nudges the window must not set off another one
+        let now = ProcessInfo.processInfo.systemUptime
+        guard wantsShown, now - lastReplace > 2 else { return }
+        lastReplace = now
+        setWindow?(false)
+        replaceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150)) // let the old window go before the new one opens
+            guard !Task.isCancelled, let self, self.wantsShown else { return }
+            self.setWindow?(true)
+        }
+    }
+
     func appeared() {
+        wantsShown = true
         isShown = true
+        if let point = latestWindowPoint { anchor.place(at: point) }
         look()
         guard webView.url == nil, requested == nil else { return }
         if let here = follower.here {

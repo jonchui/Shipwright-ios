@@ -1,12 +1,12 @@
 # Guide panel
 
 The walkthrough window beside the game. Copied from `jonchui/mvps`, `guide-panel/`, branch
-`claude/focused-shannon-q7r2jl` (commit a1e426b). Fixes go back there first; this copy follows.
+`claude/focused-shannon-q7r2jl` (commit 6ba7f8a). Fixes go back there first; this copy follows.
 
 | File | What |
 |---|---|
-| `Sources/GuideCore/GuideBook.swift` | Which page for which place, following, the button hold. Plain Swift |
-| `Sources/GuidePanel/GuideModel.swift` | The browser, the hold watcher, the page memory |
+| `Sources/GuideCore/GuideBook.swift` | Which page for which place, following, the button hold, the window anchor. Plain Swift |
+| `Sources/GuidePanel/GuideModel.swift` | The browser, the hold watcher, the page memory, re-placing beside the window |
 | `Sources/GuidePanel/GuidePanelView.swift` | The window, its toolbar, the Guide button, the host modifier |
 | `Engine/GuideState.c`, `.h` | Reads the scene and progress from the engine. Reads only |
 
@@ -15,7 +15,16 @@ to `sohvisionswift` and `GuideState.c` to `soh`. `SohVision-Bridging-Header.h` i
 `GuideState.h`; `SohVisionApp.swift` owns the `GuideModel`, gives the game window the id `Game`,
 hosts the panel, puts `GuideButton` in the ornament and adds `GuideScene` among the scenes.
 
-The guide is loaded live from zeldadungeon.net; nothing of its text or pictures is stored here.
+The guide is loaded live from zeldadungeon.net, the N64 walkthrough (not the Switch 2 remake's
+wiki walkthrough); nothing of its text or pictures is stored here.
 
-Change from the mvps copy: `GuideScene` uses `WindowGroup("Guide", id:)` instead of `Window`,
-because `Window` needs visionOS 26 and the app's deployment target is visionOS 2.
+Changes from the first copy, all on the mvps branch too:
+
+- `GuideScene` uses `WindowGroup("Guide", id:for:)` opened with one value instead of `Window`,
+  which needs visionOS 26 (the app targets visionOS 2), and so a second open brings the panel
+  forward rather than adding another window.
+- `GuideState_Read` tests `gPlayState` only: `gameMode` can still read `TITLE_SCREEN` while a
+  file is being played, which kept the panel from knowing the level.
+- The host watches the game window's place in the room (`onGeometryChange3D`, visionOS 26+). When
+  the window has moved and settled, the panel is closed and reopened, which places it on the
+  window's right again.

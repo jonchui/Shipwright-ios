@@ -10,7 +10,8 @@ extern PlayState* gPlayState;
 
 int GuideState_Read(GuideState* state) {
     PlayState* play = gPlayState;
-    if (play == NULL || gSaveContext.gameMode != GAMEMODE_NORMAL) {
+    // gPlayState is set only while a file is being played; gameMode can still read TITLE_SCREEN then.
+    if (play == NULL) {
         return 0;
     }
     state->scene = play->sceneNum;

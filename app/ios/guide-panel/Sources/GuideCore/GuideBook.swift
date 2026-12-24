@@ -188,6 +188,30 @@ public struct GuideFollower: Equatable, Sendable {
     }
 }
 
+/// Where the game window stood when the panel was last put beside it, in the room's metres. A move further than
+/// `tolerance` means the panel has to be placed again so it stays on the window's right.
+public struct WindowAnchor: Equatable, Sendable {
+    public struct Point: Equatable, Sendable {
+        public var x: Double, y: Double, z: Double
+        public init(x: Double, y: Double, z: Double) { self.x = x; self.y = y; self.z = z }
+    }
+
+    public let tolerance: Double
+    public private(set) var placedAt: Point?
+
+    public init(tolerance: Double = 0.25) { self.tolerance = tolerance }
+
+    /// The panel has just been put beside the window at this point
+    public mutating func place(at point: Point) { placedAt = point }
+
+    /// True when the window is somewhere else than where the panel was placed. False before the first placing
+    public func needsPlacing(at point: Point) -> Bool {
+        guard let placedAt else { return false }
+        let dx = point.x - placedAt.x, dy = point.y - placedAt.y, dz = point.z - placedAt.z
+        return dx * dx + dy * dy + dz * dz > tolerance * tolerance
+    }
+}
+
 /// A button held down: true once per hold, so a tap keeps doing what it does in the game
 public struct HoldDetector: Sendable {
     private let duration: TimeInterval

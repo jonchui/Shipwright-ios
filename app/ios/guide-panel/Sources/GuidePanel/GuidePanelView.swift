@@ -1,4 +1,5 @@
 #if os(visionOS)
+import Spatial
 import SwiftUI
 import WebKit
 #if canImport(GuideCore)
@@ -16,8 +17,9 @@ public struct GuideScene: Scene {
     }
 
     public var body: some Scene {
-        // WindowGroup, not Window: Window needs visionOS 26, and the app runs on visionOS 2. The id keeps it one panel.
-        WindowGroup("Guide", id: GuideModel.windowID) {
+        // WindowGroup, not Window: Window needs visionOS 26, and the app runs on visionOS 2.
+        // Always opened with the same value, so a second open brings the panel forward instead of adding another.
+        WindowGroup("Guide", id: GuideModel.windowID, for: String.self) { _ in
             GuidePanelView(guide: guide)
         }
         .defaultSize(width: 520, height: 760)
@@ -111,14 +113,28 @@ private struct GuideHost: ViewModifier {
     @Environment(\.dismissWindow) private var dismissWindow
 
     func body(content: Content) -> some View {
-        content.onAppear {
-            // Kept after this window closes, so the gamepad can still open the guide in the diorama
-            let (openWindow, dismissWindow) = (openWindow, dismissWindow)
-            guide.setWindow = { shown in
-                if shown { openWindow(id: GuideModel.windowID) } else { dismissWindow(id: GuideModel.windowID) }
+        content
+            // The panel opens to the window's right; when the window moves, the panel is placed there again
+            .onGeometryChange3D(for: Point3D?.self) { proxy in
+                gameWindowPosition(proxy)
+            } action: { _, position in
+                guard let position else { return }
+                guide.gameWindowMoved(to: .init(x: position.x, y: position.y, z: position.z))
             }
-            guide.start()
-        }
+            .onAppear {
+                // Kept after this window closes, so the gamepad can still open the guide in the diorama
+                let (openWindow, dismissWindow) = (openWindow, dismissWindow)
+                guide.setWindow = { shown in
+                    if shown { openWindow(id: GuideModel.windowID, value: GuideModel.windowID) } else { dismissWindow(id: GuideModel.windowID) }
+                }
+                guide.start()
+            }
     }
+}
+
+/// The game window's place in the room. Nil before visionOS 26, which cannot report it.
+private func gameWindowPosition(_ proxy: GeometryProxy3D) -> Point3D? {
+    guard #available(visionOS 26.0, *) else { return nil }
+    return try? proxy.coordinateSpace3D().convert(value: Point3D.zero, to: .worldReference)
 }
 #endif

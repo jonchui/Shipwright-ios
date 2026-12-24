@@ -1152,6 +1152,27 @@ func SohGuide_Show(_ on: Int32) {
     }
 }
 
+/// The remote console's `guide status`: writes what the panel is showing to Documents/guide-status.txt.
+@_cdecl("SohGuide_WriteStatus")
+func SohGuide_WriteStatus() {
+    Task { @MainActor in
+        let guide = SohGuide.model
+        var state = GuideState()
+        let read = GuideState_Read(&state)
+        let text = [
+            "shown=\(guide.isShown ? 1 : 0)",
+            "following=\(guide.follower.isFollowing ? 1 : 0)",
+            "here=\(guide.follower.here?.absoluteString ?? "-")",
+            "page=\(guide.webView.url?.absoluteString ?? "-")",
+            "masterQuest=\(guide.isMasterQuest ? 1 : 0)",
+            "problem=\(guide.problem ?? "-")",
+            "read=\(read) scene=\(state.scene) adult=\(state.isAdult) mq=\(state.isMasterQuest) quest=\(state.questItems)",
+        ].joined(separator: "\n") + "\n"
+        try? text.write(to: URL.documentsDirectory.appending(path: "guide-status.txt"),
+                        atomically: true, encoding: .utf8)
+    }
+}
+
 @main
 struct SohVisionApp: App {
     @ObservedObject private var model = SohAppModel.shared

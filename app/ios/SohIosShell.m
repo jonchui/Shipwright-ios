@@ -3383,11 +3383,20 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
         return SohVR_HandleCommand(args);
     }
     if ([cmd isEqualToString:@"guide"]) {
-        // The walkthrough panel, `guide on` / `guide off`. The simulator has no
-        // gamepad to hold Create on, and the ornament is system chrome no
-        // injected touch reaches, so this is how the panel is opened there.
+        // The walkthrough panel: `guide on` / `guide off` opens and closes it (the
+        // simulator has no gamepad to hold Create on), and `guide status` says
+        // which page it is showing and where the follower thinks the player is.
         extern void SohGuide_Show(int on);
-        BOOL on = !(tok.count >= 2 && [tok[1].lowercaseString isEqualToString:@"off"]);
+        extern void SohGuide_WriteStatus(void);
+        NSString* what = tok.count >= 2 ? tok[1].lowercaseString : @"on";
+        if ([what isEqualToString:@"status"]) {
+            SohGuide_WriteStatus();
+            usleep(400 * 1000);
+            NSString* path = [NSString stringWithFormat:@"%s/Documents/guide-status.txt", getenv("HOME")];
+            NSString* text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+            return text.length ? [@"ok\n" stringByAppendingString:text] : @"err no status";
+        }
+        BOOL on = ![what isEqualToString:@"off"];
         SohGuide_Show(on ? 1 : 0);
         return [NSString stringWithFormat:@"ok guide %@", on ? @"on" : @"off"];
     }
