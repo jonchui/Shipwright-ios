@@ -24,17 +24,16 @@ public struct GuideScene: Scene {
         }
         .defaultSize(width: guide.kind == .video ? 1280 : 520, height: guide.kind == .video ? 720 : 760)
         .defaultWindowPlacement { _, context in
-            // The video sits right of the walkthrough when both are open, so neither covers the other
-            let neighbour = guide.kind == .video
-                ? context.windows.first(where: { $0.id == GuideKind.walkthrough.windowID })
-                : nil
-            if let neighbour {
-                return WindowPlacement(.trailing(neighbour))
-            } else if let game = context.windows.first(where: { $0.id == gameWindow }) {
+            // Both guides stand right of the game window. The video does not chain off the
+            // walkthrough's window: that pushed it off the wearer's right, out of view.
+            if let game = context.windows.first(where: { $0.id == gameWindow }) {
                 return WindowPlacement(.trailing(game))
-            } else {
-                return WindowPlacement(.utilityPanel) // the diorama: no window to stand beside, so within reach
             }
+            if guide.kind == .video,
+               let walkthrough = context.windows.first(where: { $0.id == GuideKind.walkthrough.windowID }) {
+                return WindowPlacement(.trailing(walkthrough))
+            }
+            return WindowPlacement(.utilityPanel) // the diorama: no window to stand beside, so within reach
         }
         // Never restored on its own: coming back to the app brings the game back, not the guide
         .restorationBehavior(Self.restoration)
@@ -61,7 +60,7 @@ struct GuidePanelView: View {
                         if guide.hasChapters {
                             Menu("Chapters", systemImage: "list.bullet") {
                                 ForEach(VideoGuide.chapters) { chapter in
-                                    Button(chapter.title) { guide.seek(to: chapter.start) }
+                                    Button(chapter.title) { guide.open(chapter) }
                                 }
                             }
                             .help("Jump to a chapter of the walkthrough")

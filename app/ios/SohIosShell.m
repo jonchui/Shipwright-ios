@@ -1342,10 +1342,19 @@ static void SohIos_InstallBackgroundReconciler(void) {
                                                     // A resize-stress scene reconnect delivers a NEW scene; the
                                                     // 0026 main-guard stops the engine re-boot, but the existing
                                                     // SDL window must move onto the new scene or it stays black.
+                                                    // Only a window whose own scene is gone is re-attached: a
+                                                    // guide window opening activates its own scene while the
+                                                    // game's is still alive, and moving the game there blanked
+                                                    // the game window and put the game on the guide's spot.
                                                     if ([n.object isKindOfClass:UIWindowScene.class]) {
                                                         UIWindowScene* scene = (UIWindowScene*)n.object;
                                                         for (UIWindow* w in UIApplication.sharedApplication.windows) {
-                                                            if (w.isKeyWindow && w.windowScene != scene) {
+                                                            UIWindowScene* current = w.windowScene;
+                                                            BOOL orphaned = current == nil ||
+                                                                current.activationState == UISceneActivationStateUnattached ||
+                                                                ![UIApplication.sharedApplication.connectedScenes containsObject:current];
+                                                            BOOL isGame = w.isKeyWindow || SohIos_FindMetalView(w) != nil;
+                                                            if (isGame && current != scene && orphaned) {
                                                                 NSLog(@"[SohIosShell] re-attaching SDL window to reconnected scene");
                                                                 w.windowScene = scene;
                                                                 SohIos_GlueWindowToScene(w, scene);

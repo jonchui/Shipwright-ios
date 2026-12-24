@@ -141,7 +141,8 @@ public final class GuideModel: NSObject {
         if let point = latestWindowPoint { anchor.place(at: point) }
         look()
         guard webView.url == nil, requested == nil else { return }
-        if let here = follower.here {
+        // follower.here is a page of the written guide, so never the video's address
+        if kind.followsGame, let here = follower.here {
             restoreScroll = here.absoluteString == UserDefaults.standard.string(forKey: kind.pageKey)
                 ? UserDefaults.standard.double(forKey: kind.scrollKey) : nil
             load(here)
@@ -205,14 +206,21 @@ public final class GuideModel: NSObject {
         }
     }
 
+    /// Jumps to a chapter the reader picked, and stops following the game
+    func open(_ chapter: VideoChapter) {
+        follower.readerWentElsewhere()
+        seek(to: chapter.start)
+    }
+
     /// Jumps the video to a time, in seconds from its start. It does not start playing by itself.
-    func seek(to seconds: Int) {
+    private func seek(to seconds: Int) {
         webView.evaluateJavaScript("(function () { var v = document.querySelector('video'); if (v) v.currentTime = \(seconds); })()")
     }
 
     /// Jumps the video guide to the chapter for where the player is
     private func seekHere() {
-        guard follower.isFollowing, let page = herePage, let chapter = VideoGuide.chapter(for: page) else { return }
+        // The times belong to this one video, not to an address the reader set
+        guard hasChapters, follower.isFollowing, let page = herePage, let chapter = VideoGuide.chapter(for: page) else { return }
         seek(to: chapter.start)
     }
 
@@ -261,7 +269,14 @@ public final class GuideModel: NSObject {
         rememberPlace()
         problem = nil
         requested = url
-        webView.load(URLRequest(url: url))
+        var request = URLRequest(url: url)
+        // YouTube refuses its embed in WKWebView ("Error 153/152: Video player configuration
+        // error") unless the request carries a Referer from a third-party site: none gave 153,
+        // youtube.com itself gave 152.
+        if let host = url.host, host.contains("youtube.com") || host.contains("youtu.be") {
+            request.setValue("https://www.zeldadungeon.net/", forHTTPHeaderField: "Referer")
+        }
+        webView.load(request)
     }
 
     private func rememberPlace() {

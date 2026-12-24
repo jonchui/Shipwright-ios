@@ -109,7 +109,7 @@ public enum GuideKind: String, CaseIterable, Sendable {
         }
     }
 
-    /// The written walkthrough picks its page from where the player is; the video is whatever the reader set
+    /// The written walkthrough picks its page from where the player is; the video keeps its address and jumps to a chapter
     public var followsGame: Bool { self == .walkthrough }
 
     var pageKey: String { "guide.\(rawValue).page" }
