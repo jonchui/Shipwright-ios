@@ -58,6 +58,19 @@ struct GuidePanelView: View {
                 ZStack(alignment: .topTrailing) {
                     browser
                     HStack(spacing: 8) {
+                        if guide.hasChapters {
+                            Menu("Chapters", systemImage: "list.bullet") {
+                                ForEach(VideoGuide.chapters) { chapter in
+                                    Button(chapter.title) { guide.seek(to: chapter.start) }
+                                }
+                            }
+                            .help("Jump to a chapter of the walkthrough")
+                            Button("Where I am", systemImage: guide.follower.isFollowing ? "location.fill" : "location") {
+                                guide.goHere()
+                            }
+                            .disabled(guide.follower.here == nil)
+                            .help("Jump to the chapter for where you are, and follow you from there")
+                        }
                         Button("Address", systemImage: "link") { editingAddress = true }
                             .help("Open a web address of your own")
                         Button("Hide", systemImage: "xmark") { guide.hide() }

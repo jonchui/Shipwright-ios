@@ -105,8 +105,7 @@ public enum GuideKind: String, CaseIterable, Sendable {
         case .walkthrough:
             GuidePage.index.url()
         case .video:
-            // "Zelda: Ocarina of Time - Full Game 100% Walkthrough" on YouTube
-            URL(string: "https://www.youtube.com/embed/q6B5_uvF9IM?playsinline=1")!
+            URL(string: "https://www.youtube.com/embed/\(VideoGuide.videoID)?playsinline=1")!
         }
     }
 
@@ -267,6 +266,82 @@ public struct WindowAnchor: Equatable, Sendable {
         guard let placedAt else { return false }
         let dx = point.x - placedAt.x, dy = point.y - placedAt.y, dz = point.z - placedAt.z
         return dx * dx + dy * dy + dz * dz > tolerance * tolerance
+    }
+}
+
+/// A chapter of the video walkthrough: where it starts, and the written guide's page it answers when it is one
+public struct VideoChapter: Identifiable, Equatable, Sendable {
+    public let title: String
+    /// Seconds from the start of the video
+    public let start: Int
+    public let page: GuidePage?
+
+    public var id: Int { start }
+
+    public init(_ title: String, _ start: Int, page: GuidePage? = nil) {
+        self.title = title
+        self.start = start
+        self.page = page
+    }
+}
+
+/// The full-game video walkthrough on YouTube ("Zelda: Ocarina of Time - Full Game 100% Walkthrough") and its
+/// chapters, as listed in the video's description. Only titles, times and the video's id are kept here.
+public enum VideoGuide {
+    public static let videoID = "q6B5_uvF9IM"
+
+    public static let chapters: [VideoChapter] = [
+        VideoChapter("Startup & Intro", 0),
+        VideoChapter("Kokiri Forest", 298),
+        VideoChapter("Inside the Deku Tree", 1063, page: .dekuTree),
+        VideoChapter("Hyrule Field", 2278),
+        VideoChapter("Market and Hyrule Castle", 2731),
+        VideoChapter("Kakariko Village", 4701),
+        VideoChapter("Lon Lon Ranch", 5616),
+        VideoChapter("Goron City", 6557),
+        VideoChapter("Lost Woods and Sacred Forest Meadow", 6765),
+        VideoChapter("Dodongo's Cavern", 7886, page: .dodongo),
+        VideoChapter("Death Mountain Trail", 9439),
+        VideoChapter("Zora's River", 10546),
+        VideoChapter("Zora's Domain", 10989),
+        VideoChapter("Inside Jabu-Jabu's Belly", 13531, page: .jabuJabu),
+        VideoChapter("Temple of Time", 16315, page: .templeOfTime),
+        VideoChapter("Graveyard", 16997),
+        VideoChapter("Kokiri Forest (Adult)", 18580),
+        VideoChapter("Forest Temple", 19342, page: .forest),
+        VideoChapter("Child Collectibles", 22320),
+        VideoChapter("Big Poe Collection", 24103),
+        VideoChapter("Dodongo's Cavern (Adult)", 26243),
+        VideoChapter("Death Mountain Crater", 26956),
+        VideoChapter("Fire Temple", 27089, page: .fire),
+        VideoChapter("Zora's Domain (Adult)", 29893),
+        VideoChapter("Ice Cavern", 30137, page: .iceCavern),
+        VideoChapter("Water Temple", 31290, page: .water),
+        VideoChapter("Nocturne of Shadow", 34080),
+        VideoChapter("Bottom of the Well", 36345, page: .well),
+        VideoChapter("Shadow Temple", 37488, page: .shadow),
+        VideoChapter("Gerudo Valley", 39536),
+        VideoChapter("Gerudo's Fortress", 39652),
+        VideoChapter("Haunted Wasteland", 41205),
+        VideoChapter("Desert Colossus", 41385),
+        VideoChapter("Spirit Temple (Child)", 42522, page: .spirit),
+        VideoChapter("Gerudo Training Ground", 45330, page: .training),
+        VideoChapter("Spirit Temple (Adult)", 46228),
+        VideoChapter("Light Arrows", 48012),
+        VideoChapter("Ganon's Castle", 49389, page: .ganon),
+        VideoChapter("Ganondorf", 51238),
+        VideoChapter("Ganon", 51809),
+        VideoChapter("Ending and Credits", 52210),
+    ]
+
+    /// The chapter for a page of the written guide; nil when the video has none for it
+    public static func chapter(for page: GuidePage) -> VideoChapter? {
+        chapters.first { $0.page == page }
+    }
+
+    /// True when an address is this chaptered video (its embed or watch page)
+    public static func isChaptered(_ url: URL?) -> Bool {
+        url?.absoluteString.contains(videoID) ?? false
     }
 }
 

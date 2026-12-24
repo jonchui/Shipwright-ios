@@ -21,12 +21,16 @@ wiki walkthrough); nothing of its text or pictures is stored here.
 Two guides, each with its own window and ornament button:
 
 - **Guide** — the written walkthrough, following the game.
-- **Video guide** — the YouTube full-game walkthrough (`GuideKind.video.firstPage`), the video
-  filling the window with only Address and Hide over the corner. It makes sound, pauses when
-  hidden, and does not follow the game.
+- **Video guide** — the YouTube full-game walkthrough (`q6B5_uvF9IM`, 100% with 41 chapters),
+  the video filling the window with only its controls over the corner. It makes sound, pauses
+  when hidden, and does not follow the game. Its **Chapters** menu is the video's own table of
+  contents (`VideoGuide.chapters`, from the description). When the guide is following the game,
+  the video jumps to the chapter of the dungeon the player is in (`VideoGuide.chapter(for:)`
+  on the page `GuidePage.current(for:)` picked), and **Where I am** jumps back there.
 
 Both have an **Address** button: type or paste any web address (https:// is assumed), it opens
-there and stops following the game. The address is remembered like any other page.
+there and stops following the game. The address is remembered like any other page. Chapters and
+auto-seek only apply while the video guide is showing that video.
 
 Changes from the first copy, all on the mvps branch too:
 

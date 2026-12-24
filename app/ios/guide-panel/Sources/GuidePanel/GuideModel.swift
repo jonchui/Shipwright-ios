@@ -38,6 +38,8 @@ public final class GuideModel: NSObject {
     @ObservationIgnored private var lastReplace: TimeInterval = 0
     @ObservationIgnored private var isActive = true
     @ObservationIgnored private var activeSince: TimeInterval = 0
+    /// The written guide's page for where the player is now
+    @ObservationIgnored private var herePage: GuidePage?
 
     @ObservationIgnored let webView: WKWebView
 
@@ -129,7 +131,7 @@ public final class GuideModel: NSObject {
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150)) // let the old window go before the new one opens
             guard let self else { return }
-            if self.wantsShown { self.setWindow?(true) } else { self.isShown = false } // hidden meanwhile
+            if self.wantsShown { self.setWindow?(true) } else { self.isShown = false; self.pauseVideo() } // hidden meanwhile
         }
     }
 
@@ -153,22 +155,26 @@ public final class GuideModel: NSObject {
 
     func disappeared() {
         rememberPlace()
-        pauseVideo() // a hidden panel makes no sound
         // Closed only to open again beside the game window
         if closingToMove { closingToMove = false; return }
+        pauseVideo() // a hidden panel makes no sound
         isShown = false
         wantsShown = false // also when closed with the system's own button
     }
 
-    /// Watches the game and the gamepad for as long as the app runs. Only the walkthrough follows the game.
+    /// True when the video guide is showing the chaptered full-game walkthrough
+    public var hasChapters: Bool { kind == .video && VideoGuide.isChaptered(webView.url) }
+
+    /// Watches the game and the gamepad for as long as the app runs. Both guides follow the game: the written
+    /// one to its page, the video to its chapter. Only the written guide answers the gamepad hold.
     func start() {
-        guard kind.followsGame, ticker == nil else { return }
+        guard ticker == nil else { return }
         ticker = Task { [weak self] in
             var tick = 0
             while !Task.isCancelled {
                 guard let self else { return }
                 if tick % 10 == 0 { self.look() }
-                self.watchPad()
+                if self.kind.followsGame { self.watchPad() }
                 tick += 1
                 try? await Task.sleep(for: .milliseconds(100))
             }
@@ -182,25 +188,57 @@ public final class GuideModel: NSObject {
     }
 
     private func look() {
-        guard kind.followsGame, let game = readGame() else { return }
+        guard let game = readGame() else { return }
         if isMasterQuest != game.isMasterQuest { isMasterQuest = game.isMasterQuest }
+        herePage = GuidePage.current(for: game)
         var next = follower
-        let url = next.update(game)
+        let moved = next.update(game) != nil
         if next != follower { follower = next }
-        // Hidden and never opened, it loads nothing: opening it does (appeared)
-        if let url, isShown || webView.url != nil { load(url) }
+        guard moved else { return }
+        switch kind {
+        case .walkthrough:
+            // Hidden and never opened, it loads nothing: opening it does (appeared)
+            if let url = follower.here, isShown || webView.url != nil { load(url) }
+        case .video:
+            // The video keeps its own address; the chapter for the player's page is where it goes
+            seekHere()
+        }
+    }
+
+    /// Jumps the video to a time, in seconds from its start. It does not start playing by itself.
+    func seek(to seconds: Int) {
+        webView.evaluateJavaScript("(function () { var v = document.querySelector('video'); if (v) v.currentTime = \(seconds); })()")
+    }
+
+    /// Jumps the video guide to the chapter for where the player is
+    private func seekHere() {
+        guard follower.isFollowing, let page = herePage, let chapter = VideoGuide.chapter(for: page) else { return }
+        seek(to: chapter.start)
     }
 
     // MARK: Pages
 
     public func open(_ page: GuidePage) {
+        if kind == .video {
+            follower.resume()
+            herePage = page
+            seekHere()
+            return
+        }
         let url = page.url(masterQuest: isMasterQuest)
         if url == follower.here { return goHere() }
         follower.readerWentElsewhere()
         load(url)
     }
 
-    public func goHere() { if let url = follower.resume() { load(url) } }
+    public func goHere() {
+        if kind == .video {
+            follower.resume()
+            seekHere()
+            return
+        }
+        if let url = follower.resume() { load(url) }
+    }
 
     /// Opens an address the reader typed. False when it isn't a web address. The guide stops following the game.
     @discardableResult
@@ -252,6 +290,8 @@ extension GuideModel: WKNavigationDelegate, WKUIDelegate {
         problem = nil
         if let y = restoreScroll { webView.evaluateJavaScript("window.scrollTo(0, \(y))") }
         restoreScroll = nil
+        // A video opened on the chaptered walkthrough starts at the chapter for where the player is
+        if kind == .video { seekHere() }
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
