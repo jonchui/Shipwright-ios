@@ -71,6 +71,64 @@ public enum GuidePage: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The two guides beside the game: the written walkthrough, which follows the player, and the full-game video.
+public enum GuideKind: String, CaseIterable, Sendable {
+    case walkthrough
+    case video
+
+    /// The window's id
+    public var windowID: String {
+        switch self {
+        case .walkthrough: "Guide"
+        case .video: "VideoGuide"
+        }
+    }
+
+    /// The guide's name on its button and window
+    public var title: String {
+        switch self {
+        case .walkthrough: "Guide"
+        case .video: "Video guide"
+        }
+    }
+
+    public var icon: String {
+        switch self {
+        case .walkthrough: "book"
+        case .video: "play.rectangle"
+        }
+    }
+
+    /// The page opened the first time, before the reader sets an address of their own
+    public var firstPage: URL {
+        switch self {
+        case .walkthrough:
+            GuidePage.index.url()
+        case .video:
+            // "Zelda: Ocarina of Time - Full Game 100% Walkthrough" on YouTube
+            URL(string: "https://www.youtube.com/embed/q6B5_uvF9IM?playsinline=1")!
+        }
+    }
+
+    /// The written walkthrough picks its page from where the player is; the video is whatever the reader set
+    public var followsGame: Bool { self == .walkthrough }
+
+    var pageKey: String { "guide.\(rawValue).page" }
+    var scrollKey: String { "guide.\(rawValue).scroll" }
+}
+
+/// Reads an address a reader typed: with or without https://
+public enum GuideAddress {
+    public static func url(from text: String) -> URL? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let typed = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        guard let url = URL(string: typed), let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https", let host = url.host(), host.contains(".") else { return nil }
+        return url
+    }
+}
+
 /// Where the player is and how far they have got, as the engine reports it (see Engine/GuideState.h)
 public struct GameProgress: Equatable, Sendable {
     public struct Quest: OptionSet, Sendable {

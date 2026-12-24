@@ -18,6 +18,16 @@ hosts the panel, puts `GuideButton` in the ornament and adds `GuideScene` among 
 The guide is loaded live from zeldadungeon.net, the N64 walkthrough (not the Switch 2 remake's
 wiki walkthrough); nothing of its text or pictures is stored here.
 
+Two guides, each with its own window and ornament button:
+
+- **Guide** — the written walkthrough, following the game.
+- **Video guide** — the YouTube full-game walkthrough (`GuideKind.video.firstPage`), the video
+  filling the window with only Address and Hide over the corner. It makes sound, pauses when
+  hidden, and does not follow the game.
+
+Both have an **Address** button: type or paste any web address (https:// is assumed), it opens
+there and stops following the game. The address is remembered like any other page.
+
 Changes from the first copy, all on the mvps branch too:
 
 - `GuideScene` uses `WindowGroup("Guide", id:for:)` opened with one value instead of `Window`,

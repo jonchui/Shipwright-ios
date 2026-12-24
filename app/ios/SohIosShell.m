@@ -3387,8 +3387,15 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
         // simulator has no gamepad to hold Create on), and `guide status` says
         // which page it is showing and where the follower thinks the player is.
         extern void SohGuide_Show(int on);
+        extern void SohGuide_ShowVideo(int on);
         extern void SohGuide_WriteStatus(void);
         NSString* what = tok.count >= 2 ? tok[1].lowercaseString : @"on";
+        if ([what isEqualToString:@"video"]) {
+            NSString* state = tok.count >= 3 ? tok[2].lowercaseString : @"on";
+            BOOL on = ![state isEqualToString:@"off"];
+            SohGuide_ShowVideo(on ? 1 : 0);
+            return [NSString stringWithFormat:@"ok guide video %@", on ? @"on" : @"off"];
+        }
         if ([what isEqualToString:@"status"]) {
             SohGuide_WriteStatus();
             usleep(400 * 1000);

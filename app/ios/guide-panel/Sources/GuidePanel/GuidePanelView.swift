@@ -6,7 +6,7 @@ import WebKit
 import GuideCore
 #endif
 
-/// The guide's window. Add it to the app's scenes; `beside` is the id of the game's window.
+/// A guide's window. Add it to the app's scenes; `beside` is the id of the game's window.
 public struct GuideScene: Scene {
     let guide: GuideModel
     let gameWindow: String
@@ -19,15 +19,21 @@ public struct GuideScene: Scene {
     public var body: some Scene {
         // WindowGroup, not Window: Window needs visionOS 26, and the app runs on visionOS 2.
         // Always opened with the same value, so a second open brings the panel forward instead of adding another.
-        WindowGroup("Guide", id: GuideModel.windowID, for: String.self) { _ in
+        WindowGroup(guide.kind.title, id: guide.kind.windowID, for: String.self) { _ in
             GuidePanelView(guide: guide)
         }
-        .defaultSize(width: 520, height: 760)
+        .defaultSize(width: guide.kind == .video ? 1280 : 520, height: guide.kind == .video ? 720 : 760)
         .defaultWindowPlacement { _, context in
-            if let game = context.windows.first(where: { $0.id == gameWindow }) {
-                WindowPlacement(.trailing(game))
+            // The video sits right of the walkthrough when both are open, so neither covers the other
+            let neighbour = guide.kind == .video
+                ? context.windows.first(where: { $0.id == GuideKind.walkthrough.windowID })
+                : nil
+            if let neighbour {
+                return WindowPlacement(.trailing(neighbour))
+            } else if let game = context.windows.first(where: { $0.id == gameWindow }) {
+                return WindowPlacement(.trailing(game))
             } else {
-                WindowPlacement(.utilityPanel) // the diorama: no window to stand beside, so within reach
+                return WindowPlacement(.utilityPanel) // the diorama: no window to stand beside, so within reach
             }
         }
         // Never restored on its own: coming back to the app brings the game back, not the guide
@@ -43,29 +49,55 @@ public struct GuideScene: Scene {
 
 struct GuidePanelView: View {
     let guide: GuideModel
+    @State private var editingAddress = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            bar
-            ZStack {
-                GuideBrowser(webView: guide.webView)
-                if let problem = guide.problem {
-                    ContentUnavailableView {
-                        Label("Can't open the guide", systemImage: "wifi.slash")
-                    } description: {
-                        Text(problem)
-                    } actions: {
-                        Button("Try again") { guide.reload() }
+        Group {
+            if guide.kind == .video {
+                // The video fills the window; its two controls float over the corner
+                ZStack(alignment: .topTrailing) {
+                    browser
+                    HStack(spacing: 8) {
+                        Button("Address", systemImage: "link") { editingAddress = true }
+                            .help("Open a web address of your own")
+                        Button("Hide", systemImage: "xmark") { guide.hide() }
                     }
-                    .background(.regularMaterial)
+                    .labelStyle(.iconOnly)
+                    .padding(10)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(12)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    bar
+                    browser
                 }
             }
         }
-        .frame(minWidth: 420, minHeight: 480)
+        .frame(minWidth: guide.kind == .video ? 640 : 420, minHeight: guide.kind == .video ? 360 : 480)
         // Without this visionOS takes the pad for the window in focus, and the game stops hearing it
         .handlesGameControllerEvents(matching: .gamepad)
         .onAppear { guide.appeared() }
         .onDisappear { guide.disappeared() }
+        .sheet(isPresented: $editingAddress) {
+            GuideAddressSheet(guide: guide)
+        }
+    }
+
+    private var browser: some View {
+        ZStack {
+            GuideBrowser(webView: guide.webView)
+            if let problem = guide.problem {
+                ContentUnavailableView {
+                    Label("Can't open the guide", systemImage: "wifi.slash")
+                } description: {
+                    Text(problem)
+                } actions: {
+                    Button("Try again") { guide.reload() }
+                }
+                .background(.regularMaterial)
+            }
+        }
     }
 
     /// Every control keeps its place; those that can't be used are dimmed
@@ -75,22 +107,64 @@ struct GuidePanelView: View {
                 .disabled(!guide.canGoBack)
             Button("Forward", systemImage: "chevron.forward") { guide.goForward() }
                 .disabled(!guide.canGoForward)
-            Menu("Chapters", systemImage: "list.bullet") {
-                ForEach(GuidePage.menu(masterQuest: guide.isMasterQuest)) { page in
-                    Button(page.label) { guide.open(page) }
+            if guide.kind.followsGame {
+                Menu("Chapters", systemImage: "list.bullet") {
+                    ForEach(GuidePage.menu(masterQuest: guide.isMasterQuest)) { page in
+                        Button(page.label) { guide.open(page) }
+                    }
                 }
             }
+            Button("Address", systemImage: "link") { editingAddress = true }
+                .help("Open a web address of your own")
             ProgressView().opacity(guide.isLoading ? 1 : 0)
             Spacer()
-            Button("Where I am", systemImage: guide.follower.isFollowing ? "location.fill" : "location") {
-                guide.goHere()
+            if guide.kind.followsGame {
+                Button("Where I am", systemImage: guide.follower.isFollowing ? "location.fill" : "location") {
+                    guide.goHere()
+                }
+                .disabled(guide.follower.here == nil)
+                .help("Open the page for where you are, and follow you from there")
             }
-            .disabled(guide.follower.here == nil)
-            .help("Open the page for where you are, and follow you from there")
             Button("Hide", systemImage: "xmark") { guide.hide() }
         }
         .labelStyle(.iconOnly)
         .padding(12)
+    }
+}
+
+/// Where the reader types an address of their own for the guide to open
+private struct GuideAddressSheet: View {
+    let guide: GuideModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var refused = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Open a web address").font(.title3.weight(.semibold))
+            TextField("https://", text: $text)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .onSubmit(open)
+            if refused {
+                Text("That isn't a web address.").font(.footnote).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Open", action: open)
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(24)
+        .frame(minWidth: 460)
+        .onAppear { text = guide.webView.url?.absoluteString ?? guide.kind.firstPage.absoluteString }
+    }
+
+    private func open() {
+        guard guide.openAddress(text) else { refused = true; return }
+        dismiss()
     }
 }
 
@@ -100,13 +174,14 @@ private struct GuideBrowser: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
-/// Shows and hides the guide
+/// Shows and hides a guide
 public struct GuideButton: View {
     let guide: GuideModel
     public init(guide: GuideModel) { self.guide = guide }
 
     public var body: some View {
-        Button(guide.isShown ? "Hide guide" : "Guide", systemImage: "book") { guide.toggle() }
+        let name = guide.kind.title
+        Button(guide.isShown ? "Hide \(name.lowercased())" : name, systemImage: guide.kind.icon) { guide.toggle() }
     }
 }
 
@@ -137,8 +212,9 @@ private struct GuideHost: ViewModifier {
             .onAppear {
                 // Kept after this window closes, so the gamepad can still open the guide in the diorama
                 let (openWindow, dismissWindow) = (openWindow, dismissWindow)
+                let id = guide.kind.windowID
                 guide.setWindow = { shown in
-                    if shown { openWindow(id: GuideModel.windowID, value: GuideModel.windowID) } else { dismissWindow(id: GuideModel.windowID) }
+                    if shown { openWindow(id: id, value: id) } else { dismissWindow(id: id) }
                 }
                 guide.appActiveChanged(scenePhase == .active)
                 guide.start()

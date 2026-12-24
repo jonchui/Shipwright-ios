@@ -7,11 +7,12 @@ import WebKit
 import GuideCore
 #endif
 
-/// The guide's browser and whether it is showing. The browser stays alive while the panel is hidden, so it comes
-/// back on the same line of the same page.
+/// A guide's browser and whether it is showing. The browser stays alive while the panel is hidden, so it comes
+/// back on the same line of the same page. There are two: the written walkthrough, which follows the game, and
+/// the video guide, which shows whatever address the reader set.
 @MainActor @Observable
 public final class GuideModel: NSObject {
-    public static let windowID = "Guide"
+    public let kind: GuideKind
 
     public private(set) var isShown = false
     public private(set) var isMasterQuest = false
@@ -38,18 +39,19 @@ public final class GuideModel: NSObject {
     @ObservationIgnored private var isActive = true
     @ObservationIgnored private var activeSince: TimeInterval = 0
 
-    @ObservationIgnored let webView: WKWebView = {
+    @ObservationIgnored let webView: WKWebView
+
+    /// - Parameters:
+    ///   - kind: the written walkthrough or the video guide
+    ///   - readGame: where the player is; nil when no game is being played
+    public init(kind: GuideKind = .walkthrough, readGame: @escaping @MainActor () -> GameProgress? = { nil }) {
+        self.kind = kind
+        self.readGame = readGame
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
-        configuration.mediaTypesRequiringUserActionForPlayback = .all // no sound over the game
-        return WKWebView(frame: .zero, configuration: configuration)
-    }()
-
-    private static let pageKey = "guide.page", scrollKey = "guide.scroll"
-
-    /// - Parameter readGame: where the player is; nil when no game is being played
-    public init(readGame: @escaping @MainActor () -> GameProgress? = { nil }) {
-        self.readGame = readGame
+        // The walkthrough makes no sound over the game; the video guide is for watching
+        configuration.mediaTypesRequiringUserActionForPlayback = kind == .video ? [] : .all
+        webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -138,28 +140,29 @@ public final class GuideModel: NSObject {
         look()
         guard webView.url == nil, requested == nil else { return }
         if let here = follower.here {
-            restoreScroll = here.absoluteString == UserDefaults.standard.string(forKey: Self.pageKey)
-                ? UserDefaults.standard.double(forKey: Self.scrollKey) : nil
+            restoreScroll = here.absoluteString == UserDefaults.standard.string(forKey: kind.pageKey)
+                ? UserDefaults.standard.double(forKey: kind.scrollKey) : nil
             load(here)
-        } else if let saved = UserDefaults.standard.string(forKey: Self.pageKey).flatMap(URL.init(string:)) {
-            restoreScroll = UserDefaults.standard.double(forKey: Self.scrollKey)
+        } else if let saved = UserDefaults.standard.string(forKey: kind.pageKey).flatMap(URL.init(string:)) {
+            restoreScroll = UserDefaults.standard.double(forKey: kind.scrollKey)
             load(saved)
         } else {
-            load(GuidePage.index.url())
+            load(kind.firstPage)
         }
     }
 
     func disappeared() {
         rememberPlace()
+        pauseVideo() // a hidden panel makes no sound
         // Closed only to open again beside the game window
         if closingToMove { closingToMove = false; return }
         isShown = false
         wantsShown = false // also when closed with the system's own button
     }
 
-    /// Watches the game and the gamepad for as long as the app runs
+    /// Watches the game and the gamepad for as long as the app runs. Only the walkthrough follows the game.
     func start() {
-        guard ticker == nil else { return }
+        guard kind.followsGame, ticker == nil else { return }
         ticker = Task { [weak self] in
             var tick = 0
             while !Task.isCancelled {
@@ -179,7 +182,7 @@ public final class GuideModel: NSObject {
     }
 
     private func look() {
-        guard let game = readGame() else { return }
+        guard kind.followsGame, let game = readGame() else { return }
         if isMasterQuest != game.isMasterQuest { isMasterQuest = game.isMasterQuest }
         var next = follower
         let url = next.update(game)
@@ -199,6 +202,15 @@ public final class GuideModel: NSObject {
 
     public func goHere() { if let url = follower.resume() { load(url) } }
 
+    /// Opens an address the reader typed. False when it isn't a web address. The guide stops following the game.
+    @discardableResult
+    public func openAddress(_ text: String) -> Bool {
+        guard let url = GuideAddress.url(from: text) else { return false }
+        follower.readerWentElsewhere()
+        load(url)
+        return true
+    }
+
     func goBack() { follower.readerWentElsewhere(); webView.goBack() }
     func goForward() { follower.readerWentElsewhere(); webView.goForward() }
 
@@ -216,11 +228,16 @@ public final class GuideModel: NSObject {
 
     private func rememberPlace() {
         guard let url = webView.url else { return }
-        webView.evaluateJavaScript("window.scrollY") { value, _ in
+        webView.evaluateJavaScript("window.scrollY") { [kind] value, _ in
             guard let y = value as? Double else { return }
-            UserDefaults.standard.set(url.absoluteString, forKey: Self.pageKey)
-            UserDefaults.standard.set(y, forKey: Self.scrollKey)
+            UserDefaults.standard.set(url.absoluteString, forKey: kind.pageKey)
+            UserDefaults.standard.set(y, forKey: kind.scrollKey)
         }
+    }
+
+    private func pauseVideo() {
+        guard kind == .video else { return }
+        webView.evaluateJavaScript("document.querySelectorAll('video').forEach(v => v.pause())")
     }
 }
 

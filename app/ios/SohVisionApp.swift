@@ -1006,6 +1006,7 @@ struct SohControlsGuide: View {
 struct SohRootView: View {
     @ObservedObject private var model = SohAppModel.shared
     let guide: GuideModel
+    let videoGuide: GuideModel
     @Environment(\.openImmersiveSpace) private var openImmersiveSpace
     @Environment(\.dismissImmersiveSpace) private var dismissImmersiveSpace
 
@@ -1013,6 +1014,7 @@ struct SohRootView: View {
         SohWindowView()
             .ignoresSafeArea()
             .guidePanelHost(guide)
+            .guidePanelHost(videoGuide)
             // 3D + settings in a BOTTOM ornament, pushed fully BELOW the
             // window (the default centered ornament straddles the boundary and
             // overlaps game content).
@@ -1051,6 +1053,7 @@ struct SohRootView: View {
                     // tap "3D" again — the transition is seamless.
                     SohSaveGameButton()
                     GuideButton(guide: guide)
+                    GuideButton(guide: videoGuide)
                     Button("Controls", systemImage: "gamecontroller.fill") { model.showControls = true }
                     Button {
                         model.showSettings = true
@@ -1131,10 +1134,10 @@ struct SohRootView: View {
     }
 }
 
-/// The one guide panel. A static so the remote console's `guide` command can open it too.
+/// The two guide panels. Statics so the remote console's `guide` command can open them too.
 @MainActor
 enum SohGuide {
-    static let model = GuideModel {
+    static let model = GuideModel(kind: .walkthrough) {
         var state = GuideState()
         guard GuideState_Read(&state) != 0 else { return nil }
         return GameProgress(scene: Int(state.scene), isAdult: state.isAdult != 0,
@@ -1142,9 +1145,10 @@ enum SohGuide {
                             quest: .init(rawValue: state.questItems), hasIronBoots: state.hasIronBoots != 0,
                             hasLens: state.hasLens != 0)
     }
+    static let video = GuideModel(kind: .video)
 }
 
-/// The remote console's `guide on|off` (simulator builds), where no gamepad can hold Create.
+/// The remote console's `guide on|off` and `guide video on|off` (simulator builds), where no gamepad can hold Create.
 @_cdecl("SohGuide_Show")
 func SohGuide_Show(_ on: Int32) {
     Task { @MainActor in
@@ -1152,11 +1156,19 @@ func SohGuide_Show(_ on: Int32) {
     }
 }
 
-/// The remote console's `guide status`: writes what the panel is showing to Documents/guide-status.txt.
+@_cdecl("SohGuide_ShowVideo")
+func SohGuide_ShowVideo(_ on: Int32) {
+    Task { @MainActor in
+        if on != 0 { SohGuide.video.show() } else { SohGuide.video.hide() }
+    }
+}
+
+/// The remote console's `guide status`: writes what the panels are showing to Documents/guide-status.txt.
 @_cdecl("SohGuide_WriteStatus")
 func SohGuide_WriteStatus() {
     Task { @MainActor in
         let guide = SohGuide.model
+        let video = SohGuide.video
         var state = GuideState()
         let read = GuideState_Read(&state)
         let text = [
@@ -1167,6 +1179,9 @@ func SohGuide_WriteStatus() {
             "masterQuest=\(guide.isMasterQuest ? 1 : 0)",
             "problem=\(guide.problem ?? "-")",
             "read=\(read) scene=\(state.scene) adult=\(state.isAdult) mq=\(state.isMasterQuest) quest=\(state.questItems)",
+            "videoShown=\(video.isShown ? 1 : 0)",
+            "videoPage=\(video.webView.url?.absoluteString ?? "-")",
+            "videoProblem=\(video.problem ?? "-")",
         ].joined(separator: "\n") + "\n"
         try? text.write(to: URL.documentsDirectory.appending(path: "guide-status.txt"),
                         atomically: true, encoding: .utf8)
@@ -1178,9 +1193,11 @@ struct SohVisionApp: App {
     @ObservedObject private var model = SohAppModel.shared
     // The walkthrough panel beside the game. It reads where the player is from the engine (GuideState.c).
     @State private var guide = SohGuide.model
+    // The full-game video guide beside the game.
+    @State private var videoGuide = SohGuide.video
     var body: some Scene {
         WindowGroup(id: "Game") {
-            SohRootView(guide: guide)
+            SohRootView(guide: guide, videoGuide: videoGuide)
                 // Without this visionOS keeps the pad for window navigation and the game never sees it.
                 .handlesGameControllerEvents(matching: .gamepad)
         }
@@ -1302,7 +1319,8 @@ struct SohVisionApp: App {
         .immersionStyle(selection: .constant(.full), in: .full)
         .upperLimbVisibility(.hidden)
 
-        // The walkthrough panel: stands beside the game window, or within reach in the diorama.
+        // The walkthrough panel and the video guide: stand beside the game window, or within reach in the diorama.
         GuideScene(guide: guide, beside: "Game")
+        GuideScene(guide: videoGuide, beside: "Game")
     }
 }
