@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/oracle/build-cmake"
-APP="$HOME/Applications/Ship of Harkinian.app"
+APP="/Applications/Ship of Harkinian.app"
 HOME_DATA="$HOME/Library/Application Support/com.shipofharkinian.soh"
 
 [[ -x "$SRC/soh/soh-macos" ]] || { echo "FATAL: no soh-macos — run scripts/build-oracle.sh" >&2; exit 1; }
