@@ -11,7 +11,15 @@ HOME_DATA="$HOME/Library/Application Support/com.shipofharkinian.soh"
 [[ -x "$SRC/soh/soh-macos" ]] || { echo "FATAL: no soh-macos — run scripts/build-oracle.sh" >&2; exit 1; }
 [[ -f "$ROOT/oracle/shiphome/oot.o2r" ]] || { echo "FATAL: no oot.o2r — run scripts/extract-oot-o2r.sh" >&2; exit 1; }
 
+# A running copy keeps its files busy: quit it before replacing the bundle.
+if pgrep -f "$APP/Contents/MacOS/soh" >/dev/null; then
+    echo "quitting the running Ship of Harkinian..."
+    pkill -f "$APP/Contents/MacOS/soh" || true
+    sleep 2
+fi
+
 rm -rf "$APP"
+[[ ! -e "$APP" ]] || { echo "FATAL: could not remove $APP" >&2; exit 1; }
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$HOME_DATA/Save"
 
 cp "$SRC/soh/soh-macos" "$APP/Contents/MacOS/soh"
