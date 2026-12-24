@@ -28,3 +28,7 @@ Changes from the first copy, all on the mvps branch too:
 - The host watches the game window's place in the room (`onGeometryChange3D`, visionOS 26+). When
   the window has moved and settled, the panel is closed and reopened, which places it on the
   window's right again.
+- Switching to another app and back keeps the game as the main screen: the guide is kept out of
+  state restoration (`restorationBehavior(.disabled)`), moves are ignored while the app is in the
+  background, and on return the panel is placed beside the game window again.
+- Closing the panel with the system's own button clears the wanted state, so the next tap opens it.

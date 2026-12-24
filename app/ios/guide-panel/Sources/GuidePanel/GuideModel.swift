@@ -33,7 +33,10 @@ public final class GuideModel: NSObject {
     @ObservationIgnored private var latestWindowPoint: WindowAnchor.Point?
     @ObservationIgnored private var replaceTask: Task<Void, Never>?
     @ObservationIgnored private var wantsShown = false
+    @ObservationIgnored private var closingToMove = false
     @ObservationIgnored private var lastReplace: TimeInterval = 0
+    @ObservationIgnored private var isActive = true
+    @ObservationIgnored private var activeSince: TimeInterval = 0
 
     @ObservationIgnored let webView: WKWebView = {
         let configuration = WKWebViewConfiguration()
@@ -80,30 +83,51 @@ public final class GuideModel: NSObject {
     }
 
     /// The game window's place in the room, as the system reports it. Once it settles, the panel is put beside it
-    /// again, so it stays on the window's right when the window is moved.
+    /// again, so it stays on the window's right when the window is moved. Ignored while the app is in the background.
     func gameWindowMoved(to point: WindowAnchor.Point) {
         latestWindowPoint = point
         guard anchor.placedAt != nil else { return anchor.place(at: point) }
+        guard isActive else { return }
         replaceTask?.cancel()
         replaceTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350)) // the window is still being dragged
             guard !Task.isCancelled, let self else { return }
-            self.replaceIfMoved()
+            self.replace(force: false)
         }
     }
 
-    private func replaceIfMoved() {
-        guard let point = latestWindowPoint, anchor.needsPlacing(at: point) else { return }
-        anchor.place(at: point)
-        // A placing that itself nudges the window must not set off another one
-        let now = ProcessInfo.processInfo.systemUptime
-        guard wantsShown, now - lastReplace > 2 else { return }
-        lastReplace = now
-        setWindow?(false)
+    /// The app went to another app, or came back. Coming back puts the panel beside the game window once more,
+    /// so the guide never stays where the system left it, in front of the game.
+    func appActiveChanged(_ active: Bool) {
+        isActive = active
+        replaceTask?.cancel()
+        guard active else { return }
+        activeSince = ProcessInfo.processInfo.systemUptime
         replaceTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200)) // let the system settle the app's windows first
+            guard !Task.isCancelled, let self else { return }
+            self.replace(force: true)
+        }
+    }
+
+    /// Closes and reopens the panel, which places it to the game window's right again. Only while the app is in
+    /// front, and not right after a placing that itself nudged the window.
+    private func replace(force: Bool) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let moved = latestWindowPoint.map { point in
+            let needs = anchor.needsPlacing(at: point)
+            anchor.place(at: point)
+            return needs
+        } ?? false
+        guard force || moved, isActive, now - activeSince >= 1, wantsShown, isShown, now - lastReplace > 2 else { return }
+        lastReplace = now
+        closingToMove = true
+        setWindow?(false)
+        // Not replaceTask: another move would cancel it, and the panel would stay closed
+        Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(150)) // let the old window go before the new one opens
-            guard !Task.isCancelled, let self, self.wantsShown else { return }
-            self.setWindow?(true)
+            guard let self else { return }
+            if self.wantsShown { self.setWindow?(true) } else { self.isShown = false } // hidden meanwhile
         }
     }
 
@@ -126,8 +150,11 @@ public final class GuideModel: NSObject {
     }
 
     func disappeared() {
-        isShown = false
         rememberPlace()
+        // Closed only to open again beside the game window
+        if closingToMove { closingToMove = false; return }
+        isShown = false
+        wantsShown = false // also when closed with the system's own button
     }
 
     /// Watches the game and the gamepad for as long as the app runs

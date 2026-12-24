@@ -30,6 +30,14 @@ public struct GuideScene: Scene {
                 WindowPlacement(.utilityPanel) // the diorama: no window to stand beside, so within reach
             }
         }
+        // Never restored on its own: coming back to the app brings the game back, not the guide
+        .restorationBehavior(Self.restoration)
+    }
+
+    /// The guide stays out of state restoration from visionOS 26
+    private static var restoration: SceneRestorationBehavior {
+        if #available(visionOS 26.0, *) { return .disabled }
+        return .automatic
     }
 }
 
@@ -111,6 +119,7 @@ private struct GuideHost: ViewModifier {
     let guide: GuideModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.scenePhase) private var scenePhase
 
     func body(content: Content) -> some View {
         content
@@ -121,12 +130,17 @@ private struct GuideHost: ViewModifier {
                 guard let position else { return }
                 guide.gameWindowMoved(to: .init(x: position.x, y: position.y, z: position.z))
             }
+            // Only the game window moves the panel, and only while the app is in front
+            .onChange(of: scenePhase) { _, phase in
+                guide.appActiveChanged(phase == .active)
+            }
             .onAppear {
                 // Kept after this window closes, so the gamepad can still open the guide in the diorama
                 let (openWindow, dismissWindow) = (openWindow, dismissWindow)
                 guide.setWindow = { shown in
                     if shown { openWindow(id: GuideModel.windowID, value: GuideModel.windowID) } else { dismissWindow(id: GuideModel.windowID) }
                 }
+                guide.appActiveChanged(scenePhase == .active)
                 guide.start()
             }
     }
