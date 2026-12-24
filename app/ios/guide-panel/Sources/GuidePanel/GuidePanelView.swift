@@ -24,10 +24,10 @@ public struct GuideScene: Scene {
         }
         .defaultSize(width: guide.kind == .video ? 1280 : 520, height: guide.kind == .video ? 720 : 760)
         .defaultWindowPlacement { _, context in
-            // Both guides stand right of the game window. The video does not chain off the
-            // walkthrough's window: that pushed it off the wearer's right, out of view.
+            // The written guide stands left of the game window, the video guide right of it.
+            // Neither chains off the other: that pushed the video off the wearer's right, out of view.
             if let game = context.windows.first(where: { $0.id == gameWindow }) {
-                return WindowPlacement(.trailing(game))
+                return WindowPlacement(guide.kind == .video ? .trailing(game) : .leading(game))
             }
             if guide.kind == .video,
                let walkthrough = context.windows.first(where: { $0.id == GuideKind.walkthrough.windowID }) {

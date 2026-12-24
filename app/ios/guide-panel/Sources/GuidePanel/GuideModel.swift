@@ -78,11 +78,13 @@ public final class GuideModel: NSObject {
     public func show() {
         wantsShown = true
         setWindow?(true)
+        reopen(attempt: 1) // a request the system ignores is tried again
     }
 
     public func hide() {
         wantsShown = false
         rememberPlace()
+        rememberVideoTime()
         setWindow?(false)
     }
 
@@ -96,12 +98,13 @@ public final class GuideModel: NSObject {
         replaceTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(350)) // the window is still being dragged
             guard !Task.isCancelled, let self else { return }
-            self.replace(force: false)
+            self.replace()
         }
     }
 
-    /// The app went to another app, or came back. Coming back puts the panel beside the game window once more,
-    /// so the guide never stays where the system left it, in front of the game.
+    /// The app went to another app, or came back, or the game window was closed and opened again. Coming back
+    /// does not close the panel: the system keeps it beside the game window. Only a panel the system dropped
+    /// while the app was away is opened again.
     func appActiveChanged(_ active: Bool) {
         isActive = active
         replaceTask?.cancel()
@@ -110,28 +113,38 @@ public final class GuideModel: NSObject {
         replaceTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(1200)) // let the system settle the app's windows first
             guard !Task.isCancelled, let self else { return }
-            self.replace(force: true)
+            if self.wantsShown, !self.isShown { self.reopen(attempt: 1) }
         }
     }
 
-    /// Closes and reopens the panel, which places it to the game window's right again. Only while the app is in
+    /// Closes and reopens the panel, which places it beside the game window again. Only while the app is in
     /// front, and not right after a placing that itself nudged the window.
-    private func replace(force: Bool) {
+    private func replace() {
         let now = ProcessInfo.processInfo.systemUptime
         let moved = latestWindowPoint.map { point in
             let needs = anchor.needsPlacing(at: point)
             anchor.place(at: point)
             return needs
         } ?? false
-        guard force || moved, isActive, now - activeSince >= 1, wantsShown, isShown, now - lastReplace > 2 else { return }
+        guard moved, isActive, now - activeSince >= 1, wantsShown, isShown, now - lastReplace > 2 else { return }
         lastReplace = now
         closingToMove = true
+        isShown = false
         setWindow?(false)
-        // Not replaceTask: another move would cancel it, and the panel would stay closed
+        reopen()
+    }
+
+    /// Opens the panel again after a close, retrying while the system is still settling: a window request
+    /// made too soon after a scene change is ignored, which left the panel gone while its button still said
+    /// "Hide guide". Attempt 0 is the quick reopen after a move; later attempts are the retries.
+    private func reopen(attempt: Int = 0) {
         Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(150)) // let the old window go before the new one opens
+            try? await Task.sleep(for: .milliseconds(attempt == 0 ? 150 : 1000))
             guard let self else { return }
-            if self.wantsShown { self.setWindow?(true) } else { self.isShown = false; self.pauseVideo() } // hidden meanwhile
+            guard self.wantsShown else { self.isShown = false; self.pauseVideo(); return } // hidden meanwhile
+            if !self.isShown { self.setWindow?(true) }
+            guard !self.isShown, attempt < 4 else { return }
+            self.reopen(attempt: attempt + 1)
         }
     }
 
@@ -156,10 +169,11 @@ public final class GuideModel: NSObject {
 
     func disappeared() {
         rememberPlace()
+        rememberVideoTime()
+        isShown = false
         // Closed only to open again beside the game window
         if closingToMove { closingToMove = false; return }
         pauseVideo() // a hidden panel makes no sound
-        isShown = false
         wantsShown = false // also when closed with the system's own button
     }
 
@@ -175,6 +189,7 @@ public final class GuideModel: NSObject {
             while !Task.isCancelled {
                 guard let self else { return }
                 if tick % 10 == 0 { self.look() }
+                if self.kind == .video, tick % 20 == 0, self.isShown { self.rememberVideoTime() }
                 if self.kind.followsGame { self.watchPad() }
                 tick += 1
                 try? await Task.sleep(for: .milliseconds(100))
@@ -214,7 +229,39 @@ public final class GuideModel: NSObject {
 
     /// Jumps the video to a time, in seconds from its start. It does not start playing by itself.
     private func seek(to seconds: Int) {
-        webView.evaluateJavaScript("(function () { var v = document.querySelector('video'); if (v) v.currentTime = \(seconds); })()")
+        // The embed's player appears some time after the page finishes loading, so wait for it
+        let script = """
+        (function () {
+          var t = \(seconds);
+          function go() {
+            var v = document.querySelector('video');
+            if (!v) return false;
+            v.currentTime = t;
+            return true;
+          }
+          if (go()) return;
+          var tries = 0;
+          var id = setInterval(function () { if (go() || ++tries > 40) clearInterval(id); }, 250);
+        })()
+        """
+        webView.evaluateJavaScript(script)
+    }
+
+    /// Saves where the video is, so the next opening picks it up there
+    private func rememberVideoTime() {
+        guard kind == .video, hasChapters else { return }
+        webView.evaluateJavaScript("(function () { var v = document.querySelector('video'); return v ? v.currentTime : null; })()") { [kind] value, _ in
+            guard let time = value as? Double, time >= 1 else { return }
+            UserDefaults.standard.set(Int(time), forKey: kind.timeKey)
+        }
+    }
+
+    /// Puts the video back where it was left, when the game isn't the one choosing the chapter
+    private func resumeVideoTime() {
+        guard hasChapters else { return }
+        let time = UserDefaults.standard.integer(forKey: kind.timeKey)
+        guard time > 0 else { return }
+        seek(to: time)
     }
 
     /// Jumps the video guide to the chapter for where the player is
@@ -305,8 +352,15 @@ extension GuideModel: WKNavigationDelegate, WKUIDelegate {
         problem = nil
         if let y = restoreScroll { webView.evaluateJavaScript("window.scrollTo(0, \(y))") }
         restoreScroll = nil
-        // A video opened on the chaptered walkthrough starts at the chapter for where the player is
-        if kind == .video { seekHere() }
+        // A video opened on the chaptered walkthrough starts at the chapter for where the player is;
+        // otherwise it goes back to where it was left
+        if kind == .video {
+            if follower.isFollowing, let page = herePage, VideoGuide.chapter(for: page) != nil {
+                seekHere()
+            } else {
+                resumeVideoTime()
+            }
+        }
     }
 
     public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

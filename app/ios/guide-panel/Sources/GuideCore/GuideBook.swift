@@ -114,6 +114,8 @@ public enum GuideKind: String, CaseIterable, Sendable {
 
     var pageKey: String { "guide.\(rawValue).page" }
     var scrollKey: String { "guide.\(rawValue).scroll" }
+    /// Where the video was left, in seconds from its start
+    var timeKey: String { "guide.\(rawValue).time" }
 }
 
 /// Reads an address a reader typed: with or without https://
