@@ -1,0 +1,1336 @@
+#!/usr/bin/env python3
+"""guppi: the terminal dashboard for a GUPPI project (GUPPI SOP section 9).
+
+  ./guppi                 live dashboard: views on top, a chat with GUPPI underneath
+  ./guppi --once [view]   print a view as plain text and exit
+                          (flow, tasks, chats, git, you, all, or a task number)
+
+It reads three things and never writes to any of them: the tracker named in guppi.json, the
+Claude Code chat logs of this project and its worktrees (~/.claude/projects/...), and git.
+The chat pane talks to GUPPI through `claude -p`; local state lives in .guppi/ (ignored by git).
+Python 3 standard library only, one file, so it can be copied into any project.
+"""
+import argparse
+import collections
+import glob
+import json
+import locale
+import os
+import re
+import shutil
+import subprocess
+import sys
+import textwrap
+import threading
+import time
+import unicodedata
+import uuid
+
+TOOL_VERSION = '0.3.0'
+STATUSES = ['Inbox', 'Ready', 'Doing', 'Proof', 'Landed', 'Blocked', 'Dropped']
+FLOW = [('Inbox', 'INBOX'), ('Ready', 'QUEUED'), ('Doing', 'WORKING ON'),
+        ('Proof', 'PROOF: your check'), ('Landed', 'DONE')]
+VIEWS = ['flow', 'tasks', 'chats', 'git', 'you']
+WORKING_SECS = 150          # a chat that wrote to its log this recently is working
+OLD_SECS = 12 * 3600        # a chat silent this long is shown dimmed
+HIDE_SECS = 3 * 86400       # ...and this long, not shown at all
+TAIL_BYTES = 400000
+
+UNI = dict(work='▶', turn='●', quiet='◌', need='!', prio='★', block='✖', arrow=' → ',
+           vbar=' │ ', ell='…', hbar='─', dot='·')
+ASC = dict(work='>', turn='*', quiet='.', need='!', prio='^', block='x', arrow=' > ',
+           vbar=' | ', ell='~', hbar='-', dot='-')
+SYM = UNI
+
+
+# ---------------------------------------------------------------- text helpers
+
+def char_width(ch):
+    if unicodedata.combining(ch):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ('W', 'F') else 1
+
+
+def text_width(s):
+    return sum(char_width(c) for c in s)
+
+
+def clip(s, w):
+    """Cut s to at most w columns, ending in an ellipsis when cut."""
+    if w <= 0:
+        return ''
+    if text_width(s) <= w:
+        return s
+    out, used = [], 0
+    for c in s:
+        cw = char_width(c)
+        if used + cw > w - 1:
+            break
+        out.append(c)
+        used += cw
+    return ''.join(out) + SYM['ell']
+
+
+def fit(s, w):
+    s = clip(s, w)
+    return s + ' ' * (w - text_width(s))
+
+
+def clean(s):
+    """One line, no control characters, no IDE/system tags."""
+    s = re.sub(r'<([a-zA-Z][\w-]*)[^>]*>.*?</\1>', ' ', s, flags=re.S)
+    s = re.sub(r'\s+', ' ', s)
+    return ''.join(c for c in s if c.isprintable()).strip()
+
+
+def age(secs):
+    secs = max(0, int(secs))
+    if secs < 60:
+        return '%ds' % secs
+    if secs < 3600:
+        return '%dm' % (secs // 60)
+    if secs < 86400:
+        return '%dh' % (secs // 3600)
+    return '%dd' % (secs // 86400)
+
+
+def wrap(s, w, indent=''):
+    w = max(20, w)
+    out = []
+    for para in s.split('\n'):
+        if not para.strip():
+            out.append('')
+            continue
+        out.extend(textwrap.wrap(para, w, subsequent_indent=indent,
+                                 break_long_words=True, break_on_hyphens=False) or [''])
+    return out
+
+
+def git(cwd, *args):
+    try:
+        r = subprocess.run(['git', '--no-optional-locks', '-C', cwd] + list(args),
+                           capture_output=True, text=True, timeout=8)
+        return r.stdout if r.returncode == 0 else ''
+    except Exception:
+        return ''
+
+
+# ---------------------------------------------------------------- tracker
+
+TASK_RE = re.compile(r'^(\s*)\[([ xX~]|%s)\]\s*(\d+[a-z]?)\.\s*(.*)$' % '|'.join(STATUSES), re.I)
+QUEUE_RE = re.compile(r'^(\d+[a-z]?)\.\s+(.*)$')
+META_RE = re.compile(r'^(Status:|Proof:|Demo \(|Answer:|Tap confirmed|Owner:|Branch:)', re.I)
+BOX = {' ': 'Ready', 'x': 'Landed', '~': 'Proof'}
+
+
+class Task(object):
+    def __init__(self, num, indent, base, section, order, parent):
+        self.num, self.indent, self.base, self.section = num, indent, base, section
+        self.order, self.parent = order, parent
+        self.lines = []          # tracker text, first line first
+        self.queue = []          # device-queue notes that name this task
+        self.title = ''
+        self.status = base       # after blockers are applied
+        self.owner = self.branch = ''
+        self.blocked_by = []     # task numbers
+        self.blocked_user = False
+        self.reason = ''         # why it is blocked on the user
+        self.needs_user = False
+        self.priority = False
+        self.later = False
+
+
+class Tracker(object):
+    def __init__(self):
+        self.objective = ''
+        self.krs = []
+        self.tasks = collections.OrderedDict()
+        self.findings = []
+        self.rules = []
+        self.error = ''
+
+
+def parse_tracker(text, user=''):
+    tr = Tracker()
+    section = ''
+    top = None        # the current top-level task
+    cur = None        # ('task', Task) or ('note', list, indent)
+    later = set()
+    queue_notes = []  # (num, [lines])
+    for raw in text.splitlines():
+        line = raw.rstrip().expandtabs(4)
+        if not line.strip():
+            cur = ('task', top) if top else None
+            continue
+        indent = len(line) - len(line.lstrip())
+        s = line.strip()
+        m = re.match(r'^Not needed for [^:]*:\s*(.*)$', s)
+        if m:
+            later.update(re.findall(r'\b\d+[a-z]?\b', m.group(1)))
+            continue
+        m = TASK_RE.match(line)
+        if m:
+            box = m.group(2)
+            base = BOX.get(box.lower()) or box.capitalize()
+            if base == 'Ready' and section.lower().startswith('inbox'):
+                base = 'Inbox'
+            parent = top.num if (indent > 0 and top) else ''
+            t = Task(m.group(3), indent, base, section, len(tr.tasks), parent)
+            t.lines.append(m.group(4))
+            tr.tasks[t.num] = t
+            if indent == 0:
+                top = t
+            cur = ('task', t)
+            continue
+        if indent == 0:
+            top = cur = None
+            if s.startswith('OBJECTIVE'):
+                tr.objective = re.sub(r'\s{2,}\(.*\)$', '', s.split(':', 1)[-1]).strip()
+            elif len(s) <= 90 and not s.endswith('.') and not re.match(r'^(Status|Format)\b', s):
+                section = s
+            continue
+        m = re.match(r'^KR\d+\s+(.*)$', s)
+        if m and not top:
+            tr.krs.append(clean(s))
+            continue
+        # an indented line: does it continue the current item or start a new one?
+        if cur and cur[0] == 'note' and indent > cur[2]:
+            cur[1].append(s)
+            continue
+        if s.startswith('Finding:') or s.startswith('Rule:'):
+            note = [s]
+            (tr.findings if s.startswith('Finding:') else tr.rules).append(note)
+            cur = ('note', note, indent)
+            continue
+        qm = QUEUE_RE.match(s)
+        if qm and 'queue' in section.lower() and not (cur and cur[0] == 'task' and cur[1]):
+            note = [qm.group(2)]
+            queue_notes.append((qm.group(1), note))
+            cur = ('note', note, indent)
+            continue
+        if cur and cur[0] == 'note':
+            cur = ('task', top) if top else None
+        if cur and cur[0] == 'task' and cur[1]:
+            t = cur[1]
+            if indent <= t.indent and top and t is not top:
+                t = top
+                cur = ('task', top)
+            t.lines.append(s)
+    for num, note in queue_notes:
+        if num in tr.tasks:
+            tr.tasks[num].queue.append(' '.join(note))
+    names = [n for n in [user, 'the user', 'user', 'you'] if n]
+    who = '(?:%s)' % '|'.join(re.escape(n) for n in names)
+    for t in tr.tasks.values():
+        body = ' '.join(t.lines)
+        everything = body + ' ' + ' '.join(t.queue)
+        status_note = ''
+        for l in t.lines:
+            m = re.search(r'Status:\s*([A-Za-z]+)\s*(?:\([^)]*\)\s*)?(?:—|-)?\s*(.*)', l)
+            if m and m.group(1).capitalize() in STATUSES and not status_note:
+                t.base = m.group(1).capitalize()
+                status_note = re.sub(r'\s*(—\s*)?(owner|branch):.*$', '', m.group(2)).strip() or ' '
+            m = re.search(r'owner:\s*(.+?)(?=\s+—|\s+--\s|\s+branch:|$)', l)
+            if m and not t.owner:
+                t.owner = m.group(1).strip()
+            m = re.search(r'branch:\s*([^\s—]+)', l)
+            if m and not t.branch:
+                t.branch = m.group(1).rstrip('.,;')
+        m = re.search(r'[Bb]locked by:?\s+(\d+[a-z]?(?:\s*(?:,|and)\s*\d+[a-z]?)*)', body)
+        t.blocked_by = re.findall(r'\d+[a-z]?', m.group(1)) if m else []
+        # "BLOCKED by Jon: ..." means a person, so the user; "blocked by 15" is a task
+        m = re.search(r'(?:BLOCKED|[Bb]locked) by (?:[A-Z][a-z]+|the user|you)\b[:,]?\s*(.*)', everything)
+        if m:
+            t.blocked_user = True
+            t.reason = m.group(1)
+        m = re.search(r"(?i)needs %s\b(?:'s)?[:,]?\s*(.*)" % who, everything)
+        if m:
+            t.needs_user = True
+            if t.base == 'Blocked' and not t.reason:
+                t.blocked_user = True
+                t.reason = m.group(0)
+        if t.base == 'Blocked' and not t.reason:
+            t.reason = status_note.strip()
+        t.reason = re.split(r'\.\s|\s\(', t.reason)[0].strip().rstrip('.')
+        t.priority = bool(re.search(r'\*\*[^*]*PRIORITY[^*]*\*\*', body))
+        t.later = t.num in later
+        keep, skipping = [], False
+        for l in t.lines:
+            if META_RE.match(l):
+                skipping = not l.endswith('.') and not re.search(r'(owner|branch):', l)
+            elif skipping:
+                skipping = not l.endswith('.')
+            else:
+                keep.append(l)
+        content = re.sub(r'\*\*[^*]+\*\*', ' ', ' '.join(keep))
+        content = re.sub(r'\s+—\s+(owner|branch|blocked by):.*$', '', content)
+        content = re.sub(r'^\s*(SPIKE|Spike):\s*', '', clean(content))
+        cut = len(content)
+        for mark, least in (('. ', 20), (' — ', 20), (' (', 40)):
+            k = content.find(mark, least)
+            if 0 <= k < cut:
+                cut = k
+        t.title = content[:cut].rstrip(' .') or '(no title)'
+    done = ('Landed', 'Dropped')
+    for t in tr.tasks.values():
+        t.status = t.base
+        if t.base in ('Inbox', 'Ready', 'Doing'):
+            open_blockers = [n for n in t.blocked_by if n in tr.tasks and tr.tasks[n].base not in done]
+            t.blocked_by = open_blockers
+            if open_blockers or t.blocked_user:
+                t.status = 'Blocked'
+        elif t.base != 'Blocked':
+            t.blocked_by, t.blocked_user = [], False
+    return tr
+
+
+# ---------------------------------------------------------------- chats (Claude Code session logs)
+
+class Chat(object):
+    def __init__(self, path):
+        self.path = path
+        self.sid = os.path.basename(path)[:-6]
+        self.mtime = 0.0
+        self.size = -1
+        self.title = self.prompt = self.said = self.branch = self.cwd = ''
+        self.turn_done = False
+        self.subagents = 0
+        self.state = 'quiet'
+        self.tasks = []
+        self.is_guppi = False
+
+    def name(self):
+        if self.is_guppi:
+            return 'GUPPI (this terminal)'
+        return self.title or self.prompt or self.sid[:8]
+
+    def read(self):
+        """Re-read the end of the log. Called only when the file has changed."""
+        try:
+            with open(self.path, 'rb') as f:
+                if not self.cwd:
+                    self._scan(f.read(100000).decode('utf-8', 'replace').split('\n')[:-1], head=True)
+                f.seek(max(0, self.size - TAIL_BYTES))
+                lines = f.read().decode('utf-8', 'replace').split('\n')
+                if self.size > TAIL_BYTES:
+                    lines = lines[1:]
+                self._scan(lines)
+        except OSError:
+            pass
+
+    def _scan(self, lines, head=False):
+        last = None
+        for line in lines:
+            if not line.startswith('{'):
+                continue
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            if o.get('cwd'):
+                self.cwd = o['cwd']
+            if o.get('gitBranch'):
+                self.branch = o['gitBranch']
+            kind = o.get('type')
+            if kind == 'ai-title' and o.get('aiTitle'):
+                self.title = clean(o['aiTitle'])
+            elif kind == 'last-prompt' and o.get('lastPrompt'):
+                self.prompt = clean(o['lastPrompt'])
+            elif kind in ('user', 'assistant') and not o.get('isSidechain') and not head:
+                last = o
+                msg = o.get('message') or {}
+                if kind == 'assistant' and isinstance(msg.get('content'), list):
+                    for b in msg['content']:
+                        if isinstance(b, dict) and b.get('type') == 'text' and b.get('text', '').strip():
+                            self.said = clean(b['text'])
+        if not head and last is not None:
+            msg = last.get('message') or {}
+            self.turn_done = (last.get('type') == 'assistant'
+                              and msg.get('stop_reason') in ('end_turn', 'stop_sequence'))
+
+
+def slug(path):
+    return re.sub(r'[^A-Za-z0-9]', '-', path)
+
+
+def chat_dirs(root, worktree_paths):
+    base = os.path.join(os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude'), 'projects')
+    wanted = set(slug(p) for p in [root] + list(worktree_paths))
+    out = []
+    try:
+        for d in sorted(os.listdir(base)):
+            if d in wanted or d.startswith(slug(root) + '--claude-worktrees-'):
+                out.append(os.path.join(base, d))
+    except OSError:
+        pass
+    return out
+
+
+def scan_chats(dirs, cache, now):
+    chats = []
+    for d in dirs:
+        try:
+            names = [n for n in os.listdir(d) if n.endswith('.jsonl')]
+        except OSError:
+            continue
+        for n in names:
+            path = os.path.join(d, n)
+            try:
+                st = os.stat(path)
+            except OSError:
+                continue
+            if now - st.st_mtime > HIDE_SECS:
+                continue
+            c = cache.get(path)
+            if c is None:
+                c = cache[path] = Chat(path)
+            if (st.st_mtime, st.st_size) != (c.mtime, c.size):
+                c.mtime, c.size = st.st_mtime, st.st_size
+                c.read()
+            c.subagents = 0
+            sub = os.path.join(path[:-6], 'subagents')
+            newest = c.mtime
+            try:
+                for a in os.listdir(sub):
+                    if a.endswith('.jsonl'):
+                        am = os.stat(os.path.join(sub, a)).st_mtime
+                        if now - am < WORKING_SECS:
+                            c.subagents += 1
+                            newest = max(newest, am)
+            except OSError:
+                pass
+            c.last = newest
+            if c.subagents or (not c.turn_done and now - c.mtime < WORKING_SECS):
+                c.state = 'working'
+            elif c.turn_done:
+                c.state = 'your turn'
+            else:
+                c.state = 'quiet'
+            chats.append(c)
+    chats.sort(key=lambda c: -c.last)
+    return chats
+
+
+# ---------------------------------------------------------------- git
+
+class Branch(object):
+    def __init__(self, name):
+        self.name = name
+        self.head = self.subject = self.worktree = ''
+        self.when = 0
+        self.ahead = self.behind = self.dirty = 0
+
+
+class Git(object):
+    def __init__(self):
+        self.main = 'main'
+        self.main_head = self.main_subject = ''
+        self.unpushed = None
+        self.branches = []
+        self.worktrees = []
+
+
+def scan_git(root, main_name=''):
+    g = Git()
+    wt = {}
+    path = ''
+    for line in git(root, 'worktree', 'list', '--porcelain').splitlines():
+        if line.startswith('worktree '):
+            path = line[9:]
+            g.worktrees.append(path)
+        elif line.startswith('branch refs/heads/'):
+            wt[line[18:]] = path
+    rows = git(root, 'for-each-ref', 'refs/heads',
+               '--format=%(refname:short)%09%(objectname:short)%09%(committerdate:unix)%09%(subject)')
+    names = [r.split('\t')[0] for r in rows.splitlines()]
+    g.main = main_name or ('main' if 'main' in names else 'master' if 'master' in names else
+                           git(root, 'rev-parse', '--abbrev-ref', 'HEAD').strip() or 'main')
+    for r in rows.splitlines():
+        parts = r.split('\t', 3)
+        if len(parts) < 4:
+            continue
+        b = Branch(parts[0])
+        b.head, b.when, b.subject = parts[1], int(parts[2] or 0), parts[3]
+        b.worktree = wt.get(b.name, '')
+        if b.name == g.main:
+            g.main_head, g.main_subject = b.head, b.subject
+        else:
+            counts = git(root, 'rev-list', '--left-right', '--count', '%s...%s' % (g.main, b.name)).split()
+            if len(counts) == 2:
+                b.behind, b.ahead = int(counts[0]), int(counts[1])
+        if b.worktree:
+            b.dirty = len(git(b.worktree, 'status', '--porcelain').splitlines())
+        g.branches.append(b)
+    up = git(root, 'rev-list', '--count', '%s@{upstream}..%s' % (g.main, g.main)).strip()
+    g.unpushed = int(up) if up.isdigit() else None
+    g.branches.sort(key=lambda b: (b.name != g.main, -b.when))
+    return g
+
+
+# ---------------------------------------------------------------- state
+
+class State(object):
+    def __init__(self):
+        self.root = ''
+        self.cfg = {}
+        self.tracker = Tracker()
+        self.chats = []
+        self.git = Git()
+        self.now = time.time()
+        self.skill_version = ''
+
+    def chats_for(self, num):
+        return [c for c in self.chats if num in c.tasks]
+
+
+def find_root(start):
+    for line in git(start, 'worktree', 'list', '--porcelain').splitlines():
+        if line.startswith('worktree '):
+            return line[9:]
+    return start
+
+
+def load_cfg(root):
+    try:
+        with open(os.path.join(root, 'guppi.json'), encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def link_chats(st, guppi_sids):
+    """Which task is each chat working on? guppi.json "chats", then the tracker, then the branch name."""
+    tasks = st.tracker.tasks
+    manual = st.cfg.get('chats') or {}
+    for c in st.chats:
+        found = []
+        for key, num in manual.items():
+            if c.sid.startswith(key) or c.branch == key:
+                found.append(str(num))
+        for t in tasks.values():
+            if t.branch and t.branch == c.branch:
+                found.append(t.num)
+            m = re.search(r'\bchat\s+([0-9a-f]{2,12})\b', t.owner)
+            if m and c.sid.startswith(m.group(1)) and t.status not in ('Landed', 'Dropped'):
+                found.append(t.num)
+        m = re.search(r'(?:^|[/-])(\d+[a-z]?)[-_]', c.branch)
+        if m and m.group(1) in tasks:
+            found.append(m.group(1))
+        c.tasks = [n for i, n in enumerate(found) if n in tasks and n not in found[:i]]
+        c.is_guppi = c.sid in guppi_sids
+
+
+class Scanner(object):
+    def __init__(self, root):
+        self.root = root
+        self.cache = {}
+        self.git = Git()
+        self.git_at = 0
+        self.guppi_sids = set()
+
+    def scan(self):
+        st = State()
+        st.root = self.root
+        st.now = time.time()
+        st.cfg = load_cfg(self.root)
+        tracker = os.path.join(self.root, st.cfg.get('tracker') or 'TODOs.txt')
+        try:
+            with open(tracker, encoding='utf-8') as f:
+                st.tracker = parse_tracker(f.read(), st.cfg.get('user') or '')
+        except OSError as e:
+            st.tracker.error = 'no tracker: %s' % e
+        if st.now - self.git_at > 8:
+            self.git = scan_git(self.root, st.cfg.get('main') or '')
+            self.git_at = st.now
+        st.git = self.git
+        st.chats = scan_chats(chat_dirs(self.root, st.git.worktrees), self.cache, st.now)
+        link_chats(st, self.guppi_sids)
+        try:
+            with open(os.path.expanduser('~/.claude/skills/guppi/VERSION')) as f:
+                st.skill_version = f.read().strip()
+        except OSError:
+            pass
+        return st
+
+
+def events(old, new):
+    """What changed between two scans, as (kind, text)."""
+    out = []
+    if old is None:
+        return out
+    before = dict((c.sid, c) for c in old.chats)
+    for c in new.chats:
+        if c.is_guppi:
+            continue
+        tag = (' (#%s)' % ', #'.join(c.tasks)) if c.tasks else ''
+        o = before.get(c.sid)
+        if o is None:
+            out.append(('sys', 'new chat: "%s"%s' % (clip(c.name(), 50), tag)))
+        elif o.state != 'your turn' and c.state == 'your turn':
+            out.append(('turn', 'chat "%s"%s finished its turn. It is waiting for you.' % (clip(c.name(), 50), tag)))
+    for num, t in new.tracker.tasks.items():
+        o = old.tracker.tasks.get(num)
+        if o is None:
+            out.append(('sys', 'new task #%s: %s [%s]' % (num, clip(t.title, 60), t.status)))
+        elif o.status != t.status:
+            out.append(('sys', '#%s %s: %s%s%s' % (num, clip(t.title, 50), o.status, SYM['arrow'], t.status)))
+    if old.git.main_head and new.git.main_head != old.git.main_head:
+        out.append(('sys', '%s moved to %s: %s' % (new.git.main, new.git.main_head, clip(new.git.main_subject, 70))))
+    return out
+
+
+# ---------------------------------------------------------------- views
+# A view is a list of lines; a line is a list of (text, style) pieces.
+
+def task_mark(st, t):
+    if any(c.state == 'working' for c in st.chats_for(t.num)):
+        return SYM['work']
+    if t.status == 'Proof' or t.blocked_user or t.needs_user and t.status != 'Landed':
+        return SYM['need']
+    if t.priority and t.status != 'Landed':
+        return SYM['prio']
+    return ' '
+
+
+def task_style(t):
+    return 'dim' if (t.later and t.status not in ('Doing', 'Proof')) else t.status
+
+
+def ranked(tasks):
+    return sorted(tasks, key=lambda t: (not t.priority, t.later, t.order))
+
+
+def blocked_why(st, t):
+    parts = []
+    if t.blocked_by:
+        parts.append('by ' + ', '.join('#' + n for n in t.blocked_by))
+    if t.blocked_user:
+        parts.append('by YOU' + (': ' + t.reason if t.reason else ''))
+    return '; '.join(parts) or t.reason or 'see the task'
+
+
+def chat_line(st, c, w, detail=False):
+    mark = {'working': SYM['work'], 'your turn': SYM['turn']}.get(c.state, SYM['quiet'])
+    style = {'working': 'Doing', 'your turn': 'Proof'}.get(c.state, 'dim')
+    if st.now - c.last > OLD_SECS:
+        style = 'dim'
+    tasks = ' '.join('#' + n for n in c.tasks) or ('GUPPI' if c.is_guppi else SYM['dot'])
+    left = '  %s %-9s %4s  %-7s ' % (mark, c.state, age(st.now - c.last), clip(tasks, 7))
+    extra = '  [%s]' % c.branch if c.branch else ''
+    if c.subagents:
+        extra += '  +%d subagent%s' % (c.subagents, '' if c.subagents == 1 else 's')
+    room = max(10, w - text_width(left) - text_width(extra))
+    lines = [[(left, style), (clip(c.name(), room), 'bold' if c.state != 'quiet' else ''), (extra, 'dim')]]
+    if detail:
+        if c.prompt:
+            lines.append([(clip('      you: ' + c.prompt, w), 'dim')])
+        if c.said:
+            lines.append([(clip('      it:  ' + c.said, w), 'dim')])
+    return lines
+
+
+def needs_you(st, chats=True):
+    """Everything waiting on the user: (short line, long text)."""
+    out = []
+    for t in ranked(st.tracker.tasks.values()):
+        if t.status in ('Landed', 'Dropped'):
+            continue
+        if t.blocked_user:
+            out.append(('#%s %s: %s' % (t.num, clip(t.title, 40), t.reason or 'blocked on you'),
+                        ' '.join(t.queue) or ' '.join(t.lines)))
+        elif t.status == 'Proof':
+            out.append(('#%s %s: proof is ready, check it' % (t.num, clip(t.title, 50)), ' '.join(t.lines)))
+        elif t.needs_user:
+            out.append(('#%s %s' % (t.num, clip(t.title, 60)), ' '.join(t.lines)))
+    for c in st.chats if chats else []:
+        if c.state == 'your turn' and not c.is_guppi and st.now - c.last < OLD_SECS:
+            tag = (' (#%s)' % ', #'.join(c.tasks)) if c.tasks else ''
+            out.append(('chat "%s"%s finished %s ago' % (clip(c.name(), 44), tag, age(st.now - c.last)),
+                        c.said))
+    return out
+
+
+def view_flow(st, w):
+    tr = st.tracker
+    L = []
+    if tr.error:
+        return [[(tr.error, 'Blocked')]]
+    if tr.objective:
+        L.append([('OBJECTIVE  ', 'bold'), (clip(tr.objective, w - 11), '')])
+    by = dict((s, []) for s in STATUSES)
+    for t in ranked(tr.tasks.values()):
+        by[t.status].append(t)
+    n = len(FLOW)
+    gap = text_width(SYM['vbar'])
+    cw = max(8, (w - gap * (n - 1)) // n)
+    head = []
+    for i, (s, label) in enumerate(FLOW):
+        head.append((fit('%s (%d)' % (label, len(by[s])), cw), 'h' + s))
+        if i < n - 1:
+            head.append((SYM['arrow'], 'dim'))
+    L.append(head)
+    rows = max([len(by[s]) for s, _ in FLOW[:-1]] + [3])
+    for r in range(rows):
+        row = []
+        for i, (s, _) in enumerate(FLOW):
+            if s == 'Landed' and r == rows - 1 and len(by[s]) > rows:
+                row.append((fit(' +%d more: %s' % (len(by[s]) - r, ' '.join(t.num for t in by[s][r:])), cw), 'dim'))
+            elif r < len(by[s]):
+                t = by[s][r]
+                row.append((fit('%s%s %s' % (task_mark(st, t), t.num, t.title), cw), task_style(t)))
+            else:
+                row.append((' ' * cw, ''))
+            if i < n - 1:
+                row.append((SYM['vbar'], 'dim'))
+        L.append(row)
+    if by['Blocked']:
+        L.append([])
+        L.append([('BLOCKED (%d)' % len(by['Blocked']), 'hBlocked')])
+        for t in by['Blocked']:
+            L.append([(clip('  %s #%s %s' % (SYM['block'], t.num, clip(t.title, 44)), w), 'Blocked'),
+                      (clip('  ' + blocked_why(st, t), max(0, w - 54)), 'dim')])
+    need = needs_you(st, chats=False)
+    if need:
+        L.append([])
+        L.append([('NEEDS YOU (%d)' % len(need), 'hProof')])
+        for short, _ in need:
+            L.append([(clip('  %s %s' % (SYM['need'], short), w), 'Proof')])
+    live = [c for c in st.chats if st.now - c.last < OLD_SECS]
+    if live:
+        L.append([])
+        L.append([('CHATS (%d)' % len(live), 'bold')])
+        for c in live:
+            L.extend(chat_line(st, c, w))
+    if by['Dropped']:
+        L.append([('dropped: ' + ', '.join('#' + t.num for t in by['Dropped']), 'dim')])
+    return L
+
+
+def view_tasks(st, w):
+    tr = st.tracker
+    L = [[(clip(k, w), 'dim')] for k in tr.krs]
+    L.append([(fit('  #', 6) + fit('STATUS', 9) + fit('OWNER / CHAT', 24) + 'TASK', 'bold')])
+    order = ['Doing', 'Proof', 'Blocked', 'Ready', 'Inbox', 'Landed', 'Dropped']
+    for t in sorted(tr.tasks.values(), key=lambda t: (order.index(t.status), not t.priority, t.later, t.order)):
+        who = t.owner
+        chats = st.chats_for(t.num)
+        if chats:
+            who = '%s %s' % ({'working': SYM['work'], 'your turn': SYM['turn']}.get(chats[0].state, SYM['quiet']),
+                             chats[0].name())
+        title = ('  ' if t.parent else '') + t.title
+        if t.status == 'Blocked':
+            title += '  (%s)' % blocked_why(st, t)
+        left = fit('%s%s' % (task_mark(st, t), t.num), 6) + fit(t.status, 9) + fit(who, 23) + ' '
+        L.append([(left, task_style(t)), (clip(title, w - text_width(left)), 'dim' if t.later else '')])
+    return L
+
+
+def view_chats(st, w):
+    if not st.chats:
+        return [[('No Claude Code chats found for this project in the last 3 days.', 'dim')]]
+    L = [[(fit('  STATE', 13) + fit('LAST', 6) + fit('TASK', 8) + 'CHAT', 'bold')]]
+    for c in st.chats:
+        L.extend(chat_line(st, c, w, detail=True))
+    L.append([])
+    L.append([('%s working   %s finished, waiting for you   %s quiet mid-turn (long tool, permission prompt, or closed)'
+               % (SYM['work'], SYM['turn'], SYM['quiet']), 'dim')])
+    return L
+
+
+def view_git(st, w):
+    g = st.git
+    L = []
+    push = '' if g.unpushed is None else ('  %d not pushed' % g.unpushed if g.unpushed else '  pushed')
+    L.append([(fit('  ' + g.main, 34), 'Landed'), (clip('%s %s%s' % (g.main_head, g.main_subject, push), w - 34), '')])
+    for b in g.branches:
+        if b.name == g.main:
+            continue
+        state = '+%d' % b.ahead if b.ahead else 'in %s' % g.main if b.behind else 'at %s' % g.main
+        if b.behind and b.ahead:
+            state += ', %d behind' % b.behind
+        if b.dirty:
+            state += ', %d uncommitted' % b.dirty
+        mark = SYM['dot'] if b.worktree else ' '
+        L.append([(fit('%s %s' % (mark, b.name), 33) + ' ', 'Doing' if b.ahead or b.dirty else 'dim'),
+                  (fit(state, 27) + ' ', ''),
+                  (clip('%s ago  %s' % (age(st.now - b.when), b.subject), max(0, w - 62)), 'dim')])
+    L.append([])
+    L.append([('%s has a worktree.  +N = commits not on %s yet; "behind" = %s has moved, rebase before landing.' % (SYM['dot'], g.main, g.main), 'dim')])
+    return L
+
+
+def view_you(st, w):
+    need = needs_you(st)
+    if not need:
+        return [[('Nothing is waiting on you.', 'Landed')]]
+    L = []
+    for short, long in need:
+        L.append([('%s %s' % (SYM['need'], clip(short, w - 2)), 'Proof')])
+        for line in wrap(clean(long), w - 4)[:6]:
+            L.append([('    ' + line, 'dim')])
+        L.append([])
+    for note in st.tracker.rules:
+        L.extend([[('  ' + l, 'dim')] for l in wrap(' '.join(note), w - 2)])
+    return L
+
+
+def view_task(st, w, num):
+    t = st.tracker.tasks.get(num)
+    if not t:
+        return [[('There is no task #%s in the tracker.' % num, 'Blocked')]]
+    status = t.status + (' (%s)' % blocked_why(st, t) if t.status == 'Blocked' else '')
+    L = [[('#%s  ' % t.num, 'bold'), (status, 'h' + t.status),
+          ('   section: %s' % t.section if t.section else '', 'dim')]]
+    for i, l in enumerate(t.lines):
+        L.extend([[(x, '')] for x in wrap(l, w)])
+    for q in t.queue:
+        L.append([])
+        L.extend([[(x, 'Proof')] for x in wrap('Device queue: ' + q, w)])
+    kids = [k for k in st.tracker.tasks.values() if k.parent == t.num]
+    if kids:
+        L.append([])
+        for k in kids:
+            L.append([(clip('  %s%s [%s] %s' % (task_mark(st, k), k.num, k.status, k.title), w), task_style(k))])
+    chats = st.chats_for(num)
+    if chats:
+        L.append([])
+        for c in chats:
+            L.extend(chat_line(st, c, w, detail=True))
+    for b in st.git.branches:
+        if b.name == t.branch:
+            L.append([])
+            L.append([(clip('branch %s: +%d / %d behind %s, %d uncommitted, last commit %s ago: %s'
+                            % (b.name, b.ahead, b.behind, st.git.main, b.dirty, age(st.now - b.when), b.subject), w), 'dim')])
+    return L
+
+
+HELP = """Views (top pane)      Tab / Shift-Tab cycle     /flow /tasks /chats /git /you     Esc 1-5
+                      type a task number + Enter for that task     Up/Down scroll the view
+Chat (bottom pane)    type and press Enter to talk to GUPPI     PgUp/PgDn scroll the chat
+                      Ctrl-P / Ctrl-N previous / next input     Ctrl-U clear the line
+Commands              /new  start a fresh GUPPI conversation     /stop  cancel GUPPI's reply
+                      /big  bigger or smaller chat pane          /bell  sound on or off
+                      /help this text                            /quit or Ctrl-C  leave
+Marks                 {work} a chat is working on it   {need} needs you   {prio} top priority
+Nothing here writes to the tracker. GUPPI does, on a branch, when you tell it something."""
+
+
+def view_help(st, w):
+    return [[(l, '')] for l in HELP.format(**SYM).split('\n')]
+
+
+BUILDERS = {'flow': view_flow, 'tasks': view_tasks, 'chats': view_chats, 'git': view_git,
+            'you': view_you, 'help': view_help}
+
+
+def build(st, view, w):
+    if view in BUILDERS:
+        return BUILDERS[view](st, w)
+    return view_task(st, w, view)
+
+
+def plain(lines):
+    return '\n'.join(''.join(p[0] for p in line).rstrip() for line in lines)
+
+
+def title_line(st):
+    cfg = st.cfg
+    ver = cfg.get('version') or '?'
+    note = ''
+    if st.skill_version and st.skill_version != ver:
+        note = ' (skill is at v%s)' % st.skill_version
+    return 'GUPPI %s %s %s SOP v%s%s' % (SYM['dot'], os.path.basename(st.root), SYM['dot'], ver, note)
+
+
+# ---------------------------------------------------------------- the chat with GUPPI
+
+SYSTEM = """You are GUPPI, the hub of this project, talking to the user through the ./guppi terminal \
+dashboard. Run the guppi skill for every input (entry point ~/.claude/skills/guppi/SKILL.md, \
+procedure SOP.md): classify it, record the transaction in the tracker on a branch, report. You \
+never write product code. Each message starts with a <dashboard> block: the live state the user is \
+looking at (tracker, chats, git). Use it instead of working it out again. Your reply is shown in a \
+narrow terminal pane: plain text, short lines, no markdown tables or headings, a few lines unless \
+asked for more. You cannot type into the other chats; record sub-tasks and hand-offs in the tracker, \
+where their workers read them."""
+
+DEFAULT_ARGS = ['--permission-mode', 'acceptEdits',
+                '--allowedTools', 'Read', 'Glob', 'Grep', 'Skill', 'Bash(git:*)',
+                '--disallowedTools', 'Bash(git push:*)']
+NESTING_VARS = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION',
+                'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_EXECPATH',
+                'CLAUDE_CODE_SESSION_ATTENDED', 'CLAUDE_PID', 'CLAUDE_AGENT_SDK_VERSION', 'CLAUDE_EFFORT')
+
+
+def find_claude(chat_cfg):
+    """The newest `claude` on this machine: guppi.json chat.claude, $GUPPI_CLAUDE, PATH, or the
+    one bundled with the editor extension (the PATH copy is often the older of the two)."""
+    explicit = os.environ.get('GUPPI_CLAUDE') or chat_cfg.get('claude')
+    if explicit:
+        return os.path.expanduser(explicit)
+    best = ((-1,), None)
+    exe = shutil.which('claude')
+    if exe:
+        try:
+            out = subprocess.run([exe, '--version'], capture_output=True, text=True, timeout=15).stdout
+        except Exception:
+            out = ''
+        m = re.search(r'(\d+)\.(\d+)\.(\d+)', out)
+        best = (tuple(int(x) for x in m.groups()) if m else (0,), exe)
+    for editor in ('.vscode', '.cursor', '.vscode-insiders', '.windsurf'):
+        pattern = os.path.expanduser('~/%s/extensions/anthropic.claude-code-*/resources/native-binary/claude' % editor)
+        for path in glob.glob(pattern):
+            m = re.search(r'claude-code-(\d+)\.(\d+)\.(\d+)', path)
+            v = tuple(int(x) for x in m.groups()) if m else (0,)
+            if v > best[0] and os.access(path, os.X_OK):
+                best = (v, path)
+    return best[1]
+
+
+class App(object):
+    def __init__(self, root):
+        self.root = root
+        self.dir = os.path.join(root, '.guppi')
+        self.lock = threading.Lock()
+        self.scanner = Scanner(root)
+        self.state = None
+        self.log = []                 # (time, who, text); who: you, guppi, sys, turn, err
+        self.queue = collections.deque()
+        self.busy = False
+        self.activity = ''
+        self.proc = None
+        self.bell = False             # set by the poller, rung by the screen
+        self.stop = False
+        self.saved = {}
+        self.claude = None
+        try:
+            os.makedirs(self.dir, exist_ok=True)
+            ignore = os.path.join(self.dir, '.gitignore')
+            if not os.path.exists(ignore):
+                with open(ignore, 'w') as f:
+                    f.write('*\n')
+            with open(os.path.join(self.dir, 'state.json')) as f:
+                self.saved = json.load(f)
+        except (OSError, ValueError):
+            pass
+        self.scanner.guppi_sids = set(self.saved.get('sessions') or [])
+        try:
+            with open(os.path.join(self.dir, 'chat.log'), encoding='utf-8') as f:
+                for line in f.read().splitlines()[-200:]:
+                    parts = line.split('\t', 2)
+                    if len(parts) == 3:
+                        self.log.append((float(parts[0]), parts[1], parts[2].replace('\\n', '\n')))
+        except (OSError, ValueError):
+            pass
+
+    def say(self, who, text):
+        entry = (time.time(), who, text)
+        with self.lock:
+            self.log.append(entry)
+        if who in ('you', 'guppi', 'err'):
+            try:
+                with open(os.path.join(self.dir, 'chat.log'), 'a', encoding='utf-8') as f:
+                    f.write('%d\t%s\t%s\n' % (entry[0], who, text.replace('\n', '\\n')))
+            except OSError:
+                pass
+
+    def save(self):
+        try:
+            with open(os.path.join(self.dir, 'state.json'), 'w') as f:
+                json.dump(self.saved, f)
+        except OSError:
+            pass
+
+    def poll(self, interval):
+        while not self.stop:
+            try:
+                new = self.scanner.scan()
+                for kind, text in events(self.state, new):
+                    self.say(kind, text)
+                    if kind == 'turn':
+                        self.bell = True
+                self.state = new
+            except Exception as e:          # keep the screen alive whatever a scan hits
+                self.say('err', 'scan failed: %r' % e)
+            time.sleep(interval)
+
+    # -- GUPPI
+
+    def send(self, msg):
+        self.say('you', msg)
+        self.queue.append(msg)
+        if not self.busy:
+            self.busy = True
+            threading.Thread(target=self._drain, daemon=True).start()
+
+    def _drain(self):
+        try:
+            while self.queue and not self.stop:
+                self._ask(self.queue.popleft())
+        finally:
+            self.busy = False
+            self.activity = ''
+
+    def _ask(self, msg, retry=True):
+        st = self.state
+        chat = (st.cfg.get('chat') or {}) if st else {}
+        if self.claude is None:
+            self.claude = find_claude(chat) or ''
+        exe = self.claude
+        if not exe:
+            self.say('err', 'No `claude` command found, so the chat is off. The views still work.')
+            return
+        board = plain(view_flow(st, 110) + [[]] + view_tasks(st, 110) + [[]] + view_chats(st, 110)
+                      + [[]] + view_git(st, 110)) if st else ''
+        sid = self.saved.get('session')
+        cmd = [exe, '-p', '<dashboard>\n%s\n</dashboard>\n\n%s' % (board, msg),
+               '--output-format', 'stream-json', '--verbose', '--append-system-prompt', SYSTEM]
+        new_sid = ''
+        if sid:
+            cmd += ['--resume', sid]
+        else:
+            new_sid = str(uuid.uuid4())
+            cmd += ['--session-id', new_sid]
+            self._mine(new_sid)
+        cmd += chat.get('claude_args') or DEFAULT_ARGS
+        env = dict((k, v) for k, v in os.environ.items() if k not in NESTING_VARS)
+        self.activity = 'thinking'
+        said, failed, noise, last_text = False, '', [], ''
+        try:
+            self.proc = subprocess.Popen(cmd, cwd=self.root, env=env, stdin=subprocess.DEVNULL,
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         text=True, encoding='utf-8', errors='replace', bufsize=1)
+            for line in self.proc.stdout:
+                try:
+                    o = json.loads(line)
+                except ValueError:
+                    if line.strip():
+                        noise.append(line.strip())
+                    continue
+                kind = o.get('type')
+                if o.get('session_id'):
+                    new_sid = o['session_id']
+                    self._mine(new_sid)
+                if kind == 'assistant':
+                    for b in (o.get('message') or {}).get('content') or []:
+                        if b.get('type') == 'text' and b.get('text', '').strip():
+                            last_text = b['text'].strip()
+                            self.say('guppi', last_text)
+                            said = True
+                            self.activity = 'thinking'
+                        elif b.get('type') == 'tool_use':
+                            arg = b.get('input') or {}
+                            what = arg.get('file_path') or arg.get('command') or arg.get('skill') or arg.get('pattern') or ''
+                            self.activity = clip('%s %s' % (b.get('name'), os.path.basename(str(what)) if arg.get('file_path') else what), 60)
+                elif kind == 'result':
+                    if o.get('is_error'):
+                        failed = str(o.get('result') or o.get('subtype') or 'error')
+                        said = said and failed.strip() != last_text
+                    elif not said and o.get('result'):
+                        self.say('guppi', str(o['result']).strip())
+                        said = True
+            code = self.proc.wait()
+        except OSError as e:
+            code, failed = 1, str(e)
+        self.proc = None
+        if self.stop or code < 0:
+            return
+        if (failed or code) and not said:
+            self.saved.pop('session', None)
+            self.save()
+            if sid and retry:               # the saved conversation is gone: start a new one
+                return self._ask(msg, retry=False)
+            self.say('err', 'GUPPI did not answer (%s): %s' % (os.path.basename(os.path.dirname(os.path.dirname(os.path.dirname(exe)))) or exe,
+                                                              failed or ' '.join(noise[-3:]) or 'exit %d' % code))
+            return
+        if failed:
+            self.say('err', failed)
+        if new_sid and self.saved.get('session') != new_sid:
+            self.saved['session'] = new_sid     # the conversation the next message resumes
+            self.save()
+
+    def _mine(self, sid):
+        """Remember a chat as GUPPI's own, so the views do not list it as a worker."""
+        if sid not in self.scanner.guppi_sids:
+            self.scanner.guppi_sids.add(sid)
+            self.saved['sessions'] = (self.saved.get('sessions') or []) + [sid]
+            self.save()
+
+    def cancel(self):
+        self.queue.clear()
+        p = self.proc
+        if p:
+            try:
+                p.terminate()
+            except OSError:
+                pass
+
+
+# ---------------------------------------------------------------- the screen
+
+def run_screen(app, start_view):
+    import curses
+    os.environ.setdefault('ESCDELAY', '25')
+
+    def screen(scr):
+        curses.use_default_colors()
+        colors = {'Inbox': -1, 'Ready': curses.COLOR_CYAN, 'Doing': curses.COLOR_YELLOW,
+                  'Proof': curses.COLOR_MAGENTA, 'Landed': curses.COLOR_GREEN, 'Blocked': curses.COLOR_RED,
+                  'Dropped': -1}
+        attr = {'': 0, 'bold': curses.A_BOLD, 'dim': curses.A_DIM, 'bar': curses.A_REVERSE}
+        for i, (name, color) in enumerate(colors.items(), 1):
+            try:
+                curses.init_pair(i, color, -1)
+                attr[name] = curses.color_pair(i)
+            except curses.error:
+                attr[name] = 0
+            attr['h' + name] = attr[name] | curses.A_BOLD
+        attr['Inbox'] |= curses.A_DIM
+        who_attr = {'you': attr['bold'], 'guppi': attr['Landed'], 'sys': attr['dim'], 'turn': attr['Proof'],
+                    'err': attr['Blocked']}
+        who_label = {'you': 'you ', 'guppi': 'GUPPI ', 'sys': SYM['dot'] + ' ', 'turn': SYM['turn'] + ' ', 'err': '! '}
+        scr.keypad(True)
+        scr.timeout(200)
+        view, back = start_view, 'flow'
+        text, cur = '', 0
+        history, hpos = [e[2] for e in app.log if e[1] == 'you'], None
+        vscroll, cscroll, big, bell_on = 0, 0, False, True
+        spin = 0
+
+        def put(y, x, s, a=0):
+            h, w = scr.getmaxyx()
+            if y < 0 or y >= h or x >= w:
+                return
+            try:
+                scr.addstr(y, x, clip(s, w - x), a)
+            except curses.error:
+                pass                      # the bottom-right cell cannot be written
+
+        def command(line):
+            nonlocal view, back, big, bell_on, vscroll
+            word = line.strip().lstrip('/').lower()
+            if word in VIEWS or word == 'help':
+                view, vscroll = word, 0
+            elif word in ('q', 'quit', 'exit'):
+                return False
+            elif word == 'new':
+                app.saved.pop('session', None)
+                app.save()
+                app.say('sys', 'The next message starts a fresh GUPPI conversation.')
+            elif word == 'stop':
+                app.cancel()
+                app.say('sys', 'Cancelled.')
+            elif word == 'big':
+                big = not big
+            elif word == 'bell':
+                bell_on = not bell_on
+                app.say('sys', 'Sound %s.' % ('on' if bell_on else 'off'))
+            else:
+                app.say('sys', 'No such command: /%s (try /help)' % word)
+            return True
+
+        while True:
+            st = app.state
+            h, w = scr.getmaxyx()
+            chat_h = max(3, min(h - 6, (h * 2 // 3) if big else max(5, h // 3)))
+            view_h = max(1, h - chat_h - 3)
+            scr.erase()
+            # top bar
+            if st:
+                left = ' ' + title_line(st) + '  '
+                tabs = '  '.join(('[%s]' if v == view else '%s') % v for v in VIEWS)
+                if view not in VIEWS:
+                    tabs += '  [%s]' % (view if view == 'help' else '#' + view)
+                right = time.strftime('%H:%M:%S') + ' '
+                put(0, 0, fit(left + tabs, w), attr['bar'])
+                put(0, max(0, w - len(right)), right, attr['bar'])
+                lines = build(st, view, w)
+                vscroll = max(0, min(vscroll, len(lines) - view_h))
+                for i, line in enumerate(lines[vscroll:vscroll + view_h]):
+                    x = 0
+                    for s, style in line:
+                        put(1 + i, x, s, attr.get(style, 0))
+                        x += text_width(s)
+                if len(lines) > vscroll + view_h:
+                    put(view_h, max(0, w - 12), ' %d more %s ' % (len(lines) - vscroll - view_h, 'v'), attr['bar'])
+            else:
+                put(0, 0, fit(' GUPPI  reading the tracker and the chats...', w), attr['bar'])
+            # chat pane
+            sep_y = 1 + view_h
+            if app.busy:
+                spin = (spin + 1) % 4
+                status = ' GUPPI is %s %s ' % (app.activity or 'thinking', '.' * (spin + 1))
+            else:
+                status = ' chat with GUPPI '
+            hint = ' Tab views %s Enter send %s /help ' % (SYM['dot'], SYM['dot'])
+            put(sep_y, 0, SYM['hbar'] * w, attr['dim'])
+            put(sep_y, 2, status, attr['Doing'] if app.busy else attr['bold'])
+            put(sep_y, max(0, w - len(hint) - 2), hint, attr['dim'])
+            rows = []
+            with app.lock:
+                entries = app.log[-300:]
+            for ts, who, body in entries:
+                label = time.strftime('%H:%M ', time.localtime(ts)) + who_label.get(who, '')
+                pad = ' ' * len(label)
+                for j, l in enumerate(wrap(body, w - len(label) - 1)):
+                    rows.append(((label if j == 0 else pad) + l, who_attr.get(who, 0)))
+            log_h = h - sep_y - 2
+            cscroll = max(0, min(cscroll, len(rows) - log_h))
+            first = max(0, len(rows) - log_h - cscroll)
+            for i, (s, a) in enumerate(rows[first:first + log_h]):
+                put(sep_y + 1 + i, 0, s, a)
+            if not rows:
+                put(sep_y + 1, 0, 'Ask GUPPI anything, or tell it a new task, rule or priority. /help for keys.', attr['dim'])
+            # input line
+            prompt = '> '
+            room = max(1, w - len(prompt) - 1)
+            start = max(0, cur - room + 1)
+            put(h - 1, 0, prompt, attr['bold'])
+            put(h - 1, len(prompt), text[start:start + room])
+            try:
+                scr.move(h - 1, min(w - 1, len(prompt) + text_width(text[start:cur])))
+            except curses.error:
+                pass
+            scr.refresh()
+            if app.bell:
+                app.bell = False
+                if bell_on:
+                    curses.beep()
+            try:
+                ch = scr.get_wch()
+            except curses.error:
+                continue                  # timeout: redraw
+            except KeyboardInterrupt:
+                return
+            if ch == curses.KEY_RESIZE:
+                curses.update_lines_cols()
+            elif ch == '\t':
+                view = VIEWS[(VIEWS.index(view) + 1) % len(VIEWS)] if view in VIEWS else back
+                vscroll = 0
+            elif ch == curses.KEY_BTAB:
+                view = VIEWS[(VIEWS.index(view) - 1) % len(VIEWS)] if view in VIEWS else back
+                vscroll = 0
+            elif ch == '\x1b':
+                scr.timeout(30)
+                try:
+                    nxt = scr.get_wch()
+                except curses.error:
+                    nxt = None
+                scr.timeout(200)
+                if isinstance(nxt, str) and nxt.isdigit() and 1 <= int(nxt) <= len(VIEWS):
+                    view, vscroll = VIEWS[int(nxt) - 1], 0
+                elif nxt is None:
+                    if text:
+                        text, cur = '', 0
+                    elif view not in VIEWS:
+                        view = back
+            elif ch in ('\n', '\r', curses.KEY_ENTER):
+                line = text.strip()
+                text, cur, hpos, cscroll = '', 0, None, 0
+                if not line:
+                    continue
+                if re.match(r'^#?\d+[a-z]?$', line):
+                    back = view if view in VIEWS else back
+                    view, vscroll = line.lstrip('#'), 0
+                elif line.startswith('/') or line in ('?', 'q', 'quit', 'help'):
+                    if not command('help' if line == '?' else line):
+                        return
+                else:
+                    history.append(line)
+                    app.send(line)
+            elif ch in (curses.KEY_BACKSPACE, '\x7f', '\b'):
+                if cur:
+                    text, cur = text[:cur - 1] + text[cur:], cur - 1
+            elif ch == curses.KEY_DC:
+                text = text[:cur] + text[cur + 1:]
+            elif ch == curses.KEY_LEFT:
+                cur = max(0, cur - 1)
+            elif ch == curses.KEY_RIGHT:
+                cur = min(len(text), cur + 1)
+            elif ch in (curses.KEY_HOME, '\x01'):
+                cur = 0
+            elif ch in (curses.KEY_END, '\x05'):
+                cur = len(text)
+            elif ch == '\x15':
+                text, cur = '', 0
+            elif ch == '\x17':
+                cut = len(text[:cur].rstrip().rpartition(' ')[0])
+                text, cur = text[:cut] + text[cur:], cut
+            elif ch == '\x04' and not text:
+                return
+            elif ch in ('\x10', '\x0e') and history:
+                if hpos is None:
+                    hpos = len(history)
+                hpos = max(0, min(len(history), hpos + (-1 if ch == '\x10' else 1)))
+                text = history[hpos] if hpos < len(history) else ''
+                cur = len(text)
+            elif ch == curses.KEY_UP:
+                vscroll = max(0, vscroll - 1)
+            elif ch == curses.KEY_DOWN:
+                vscroll += 1
+            elif ch == curses.KEY_PPAGE:
+                cscroll += max(1, log_h - 1)
+            elif ch == curses.KEY_NPAGE:
+                cscroll = max(0, cscroll - max(1, log_h - 1))
+            elif isinstance(ch, str) and ch.isprintable():
+                text, cur = text[:cur] + ch + text[cur:], cur + 1
+
+    try:
+        curses.wrapper(screen)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.stop = True
+        app.cancel()
+
+
+# ---------------------------------------------------------------- main
+
+def main():
+    global SYM
+    ap = argparse.ArgumentParser(description='Terminal dashboard for a GUPPI project.')
+    ap.add_argument('view', nargs='?', default='flow', help='flow, tasks, chats, git, you, all, or a task number')
+    ap.add_argument('--once', action='store_true', help='print the view as text and exit')
+    ap.add_argument('--root', help='project root (default: the repository this script is in)')
+    ap.add_argument('--width', type=int, help='width for --once (default: the terminal, or 110)')
+    ap.add_argument('--interval', type=float, default=2.0, help='seconds between polls (default 2)')
+    ap.add_argument('--ascii', action='store_true', help='plain ASCII marks')
+    ap.add_argument('--version', action='version', version='guppi ' + TOOL_VERSION)
+    a = ap.parse_args()
+    utf8 = False
+    for name in ('', 'en_US.UTF-8', 'C.UTF-8'):
+        try:
+            locale.setlocale(locale.LC_ALL, name)
+            if 'utf' in (locale.getpreferredencoding(False) or '').lower():
+                utf8 = True
+                break
+        except locale.Error:
+            continue
+    if a.ascii or not utf8:
+        SYM = ASC
+    root = os.path.abspath(a.root) if a.root else find_root(os.path.dirname(os.path.realpath(__file__)))
+    view = a.view.lstrip('#/').lower()
+    if a.once or not sys.stdout.isatty():
+        try:
+            sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        except AttributeError:
+            pass
+        st = Scanner(root).scan()
+        try:
+            with open(os.path.join(root, '.guppi', 'state.json')) as f:
+                link_chats(st, set(json.load(f).get('sessions') or []))
+        except (OSError, ValueError):
+            pass
+        w = a.width or (shutil.get_terminal_size((110, 24)).columns if sys.stdout.isatty() else 110)
+        print(title_line(st) + '   ' + time.strftime('%H:%M:%S'))
+        for v in (VIEWS if view == 'all' else [view]):
+            if view == 'all':
+                print('\n== %s ==' % v)
+            print(plain(build(st, v, w)))
+        return
+    app = App(root)
+    threading.Thread(target=app.poll, args=(max(0.5, a.interval),), daemon=True).start()
+    run_screen(app, view if view in VIEWS or re.match(r'^\d+[a-z]?$', view) else 'flow')
+
+
+if __name__ == '__main__':
+    main()

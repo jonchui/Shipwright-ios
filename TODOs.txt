@@ -1,0 +1,28 @@
+OBJECTIVE: Play Ocarina of Time on Apple Vision Pro, iPhone and the Mac, with saves that travel between the apps.
+  KR1  The game runs on Vision Pro, iPhone, the Mac and the simulator.
+  KR2  One save file, usable in every app.
+
+Status: Inbox / Ready / Doing / Proof / Landed / Blocked / Dropped
+Format: [status] number. task — owner: <chat or agent> — branch: <name> — blocked by: <numbers>
+
+Spike: P2 backlog (parked by Jon, Dec 23 2026)
+
+[ ] 1. Mac app icon and app bundle (P2) — owner: unassigned — branch: none
+    Status: Ready
+    Ship of Harkinian on the Mac needs an app icon and a proper .app bundle so it installs and opens like an app.
+    Filed as P2 by Jon, Dec 23 2026.
+
+[ ] 2. Save file: save and load/unload between apps (P2) — owner: unassigned — branch: none
+    Status: Ready
+    Work out how the save file is written, and how to save it and load/unload it from the different apps: Mac app, iPhone, Vision Pro (Ship of Harkinian and Ocarina Diorama) and the simulator.
+    Filed as P2 by Jon, Dec 23 2026.
+
+[ ] 3. iCloud sync for saves (P2) — owner: unassigned — branch: none
+    Status: Ready
+    Sync saves through iCloud between the Mac, iPhone and Vision Pro apps, if it is easy.
+    Filed as P2 by Jon, Dec 23 2026.
+
+[ ] 4. Show the restored Ocarina chat on the right side of the Claude window (P2) — owner: unassigned — branch: none
+    Status: Ready
+    Put the restored "Ocarina of Time in Vision Pro" chat in split view on the right of the Claude Code window (needs the app to reload its session folder first).
+    Filed as P2 by Jon, Dec 23 2026.
