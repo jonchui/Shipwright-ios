@@ -12,9 +12,11 @@ Spike: P2 backlog (parked by Jon, Dec 23 2026)
     Ship of Harkinian on the Mac needs an app icon and a proper .app bundle so it installs and opens like an app.
     Filed as P2 by Jon, Dec 23 2026.
 
-[ ] 2. Save file: save and load/unload between apps (P2) — owner: unassigned — branch: none
-    Status: Ready
+[x] 2. Save file: save and load/unload between apps — owner: save-transfer chat — branch: feature/diorama
+    Status: Landed
     Work out how the save file is written, and how to save it and load/unload it from the different apps: Mac app, iPhone, Vision Pro (Ship of Harkinian and Ocarina Diorama) and the simulator.
+    Done Dec 23 2026: scripts/save-transfer.py (list, copy, backup, backups, restore) moves Save/file*.sav between mac, sim, vision, diorama and iphone. Docs: docs/save-transfer.md.
+    Proof: Diorama save on Vision Pro copied to the Mac app; copied to the simulator it showed in file select and loaded Hyrule Field, 3 hearts, 99 rupees. Vision Pro round trip byte-identical (shasum).
     Filed as P2 by Jon, Dec 23 2026.
 
 [ ] 3. iCloud sync for saves (P2) — owner: unassigned — branch: none
