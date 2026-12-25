@@ -1,4 +1,4 @@
-Overlay patch 0078: THE GUIDE PANEL ON iPHONE AND iPAD, AND ITS SHARED PLACE BETWEEN DEVICES.
+Overlay patch 0079: THE GUIDE PANEL ON iPHONE AND iPAD, AND ITS SHARED PLACE BETWEEN DEVICES.
 
 WHAT. The guide panel (app/ios/guide-panel) is built into the iOS app too. Its Swift files
 (GuideBook, GuideSync, GuideModel, GuideSyncController, GuideUbiquitousStore, GuideIosView,
@@ -21,7 +21,7 @@ visionOS target picks it up from the same property. Automatic signing fills in t
  endif()
 +
 +if(SOH_VISIONOS)
-+    # Overlay 0078: the guide's shared place between devices joins the visionOS guide target too.
++    # Overlay 0079: the guide's shared place between devices joins the visionOS guide target too.
 +    target_sources(sohvisionswift PRIVATE
 +        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuideCore/GuideSync.swift"
 +        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideSyncController.swift"
@@ -29,7 +29,7 @@ visionOS target picks it up from the same property. Automatic signing fills in t
 +endif()
 +
 +if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT SOH_VISIONOS AND NOT TARGET sohiosshellswift)
-+    # Overlay 0078: the guide panel on iPhone and iPad (app/ios/guide-panel). The same guide sources as
++    # Overlay 0079: the guide panel on iPhone and iPad (app/ios/guide-panel). The same guide sources as
 +    # visionOS, plus the iOS overlay that hosts it over the game window, in its own flag-clean Swift
 +    # target; GuideState.c reads the engine, so it joins soh.
 +    enable_language(Swift)
@@ -54,7 +54,7 @@ visionOS target picks it up from the same property. Automatic signing fills in t
 +endif()
 +
 +if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR SOH_VISIONOS)
-+    # Overlay 0078: the guide's shared place uses iCloud's key-value store; the entitlement names the store.
++    # Overlay 0079: the guide's shared place uses iCloud's key-value store; the entitlement names the store.
 +    set_target_properties(${PROJECT_NAME} PROPERTIES
 +        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${SOH_IOS_SHELL_DIR}/guide-panel/Support/GuidePanel.entitlements")
 +endif()

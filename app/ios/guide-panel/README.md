@@ -22,7 +22,7 @@ to `sohvisionswift` and `GuideState.c` to `soh`. `SohVision-Bridging-Header.h` i
 `GuideState.h`; `SohVisionApp.swift` owns the `GuideModel`, gives the game window the id `Game`,
 hosts the panel, puts `GuideButton` in the ornament and adds `GuideScene` among the scenes.
 
-On iPhone and iPad, overlay patch `0078-soh-ios-guide-panel-and-sync.patch` builds the same guide
+On iPhone and iPad, overlay patch `0079-soh-ios-guide-panel-and-sync.patch` builds the same guide
 sources into `sohiosshellswift` (with `SohIos-Bridging-Header.h` for `GuideState.h`) and links it
 into `soh`; `GuideState.c` joins the iOS `soh` target. `SohIosShell.m` calls `SohGuideIos_Install`
 when the touch overlay is in. A **Guide** button sits over the game at the top left; it opens the

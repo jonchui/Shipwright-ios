@@ -3406,7 +3406,7 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
         return SohVR_HandleCommand(args);
     }
 #endif
-    // Overlay 0078: the guide panel exists on visionOS and on iPhone/iPad, so this block is outside the
+    // Overlay 0079: the guide panel exists on visionOS and on iPhone/iPad, so this block is outside the
     // vision-only one above.
     if ([cmd isEqualToString:@"guide"]) {
         // The walkthrough panel: `guide on` / `guide off` opens and closes it (the
@@ -6567,7 +6567,7 @@ static void SohIos_InstallOverlay(UIWindow* window) {
 #endif
     NSLog(@"[SohIosShell] touch overlay installed (%.0fx%.0f)", host.bounds.size.width, host.bounds.size.height);
 #if !TARGET_OS_VISION
-    // Overlay 0078: the guide panel (app/ios/guide-panel) over the game window. Its Guide button is a small
+    // Overlay 0079: the guide panel (app/ios/guide-panel) over the game window. Its Guide button is a small
     // hosted SwiftUI view in the top-left corner; opening a guide grows it over the whole window.
     {
         extern void SohGuideIos_Install(void* window);
