@@ -207,6 +207,42 @@ class DescribeSaveTest(unittest.TestCase):
         self.assertIn("Dewey Charlie (9.3.2)", line)
 
 
+class MacGameProcessTest(unittest.TestCase):
+    def test_mac_app_process_counts(self):
+        self.assertTrue(save_transfer.is_mac_game_process(
+            "/Users/jonchui/Applications/Ship of Harkinian.app/Contents/MacOS/soh"))
+
+    def test_simulator_game_process_does_not_count(self):
+        # QA 2026-12-24: pgrep -x soh also matched the visionOS simulator's game,
+        # so restores to mac were refused while only the simulator game ran.
+        self.assertFalse(save_transfer.is_mac_game_process(
+            "/Users/jonchui/Library/Developer/CoreSimulator/Devices/401A4041-6375-4451-BBA2-17050AF59571"
+            "/data/Containers/Bundle/Application/EEA9293E/soh.app/soh"))
+        self.assertFalse(save_transfer.is_mac_game_process(
+            "/private/var/run/com.apple.security.cryptexd/mnt/com.apple.XROS.SimulatorRuntime"
+            "/Library/Developer/CoreSimulator/Profiles/Runtimes/xrOS 27.2.simruntime/soh"))
+
+
+class MissingAppTest(unittest.TestCase):
+    def test_missing_simulator_app_reads_as_unavailable(self):
+        target = save_transfer.simulator_target("ghost", "Ghost app", "00000000-0000-0000-0000-000000000000",
+                                                "com.example.ghost")
+        self.assertIsInstance(target, save_transfer.MissingApp)
+        with self.assertRaises(save_transfer.SaveError):
+            target.read_all()
+        self.assertFalse(target.is_running())
+
+    def test_history_skips_unavailable_targets(self):
+        targets = {"ghost": save_transfer.MissingApp("ghost", "Ghost app", "not installed")}
+        original_backup_root = save_transfer.BACKUP_ROOT
+        with tempfile.TemporaryDirectory() as scratch:
+            save_transfer.BACKUP_ROOT = Path(scratch)
+            try:
+                self.assertEqual(save_transfer.collect_history(targets), [])
+            finally:
+                save_transfer.BACKUP_ROOT = original_backup_root
+
+
 class FakeTarget(save_transfer.LocalFolder):
     """A Save folder in a temp directory; can pretend the game is running."""
 

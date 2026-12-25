@@ -40,6 +40,7 @@ BACKUP_ROOT = Path(os.environ.get("OCARINA_SAVES_DIR", HOME / "OcarinaSaves"))
 
 MAC_SAVE_DIR = HOME / "Library/Application Support/com.shipofharkinian.soh/Save"
 SIMULATOR_UDID = "ED0D3B2B-52BB-46C1-A976-086380626B76"
+VISION_SIMULATOR_UDID = "401A4041-6375-4451-BBA2-17050AF59571"
 SIMULATOR_BUNDLE = "com.harbourmasters.soh"
 VISION_PRO_UDID = "00008112-001A644021C1A01E"
 IPHONE_UDID = "00008150-00061CE914D0C01C"
@@ -354,12 +355,27 @@ class LocalFolder:
         (self.save_dir / name).write_bytes(data)
 
 
+def is_mac_game_process(command_line):
+    """True for this Mac's Ship of Harkinian game, not a simulator's copy of it.
+
+    `pgrep -x soh` also finds the game running inside the iPhone and visionOS
+    simulators; those processes live under CoreSimulator and must not count as the
+    Mac app running.
+    """
+    return "CoreSimulator" not in command_line
+
+
 class MacApp(LocalFolder):
     """Ship of Harkinian.app on this Mac: its saves live under Application Support."""
 
     def is_running(self):
         result = subprocess.run(["pgrep", "-x", "soh"], capture_output=True, text=True)
-        return result.returncode == 0
+        for pid in result.stdout.split():
+            command = subprocess.run(["ps", "-o", "command=", "-p", pid],
+                                     capture_output=True, text=True).stdout
+            if command.strip() and is_mac_game_process(command):
+                return True
+        return False
 
 
 class SimulatorApp(LocalFolder):
@@ -379,6 +395,32 @@ class SimulatorApp(LocalFolder):
         listed = subprocess.run(["xcrun", "simctl", "spawn", self.udid, "launchctl", "list"],
                                 capture_output=True, text=True).stdout
         return self.bundle_id in listed
+
+
+class MissingApp:
+    """A simulator target whose app is not installed right now: reads fail with the reason."""
+
+    def __init__(self, name, label, reason):
+        self.name = name
+        self.label = label
+        self.reason = reason
+
+    def is_running(self):
+        return False
+
+    def read_all(self):
+        raise SaveError(self.reason)
+
+    def write(self, name, data):
+        raise SaveError(self.reason)
+
+
+def simulator_target(name, label, udid, bundle_id):
+    """A SimulatorApp, or a MissingApp when the app is not installed in that simulator."""
+    try:
+        return SimulatorApp(name, label, udid, bundle_id)
+    except SaveError as error:
+        return MissingApp(name, label, str(error))
 
 
 def find_simulator_save_dir(udid, bundle_id):
@@ -473,8 +515,10 @@ class DeviceApp:
 def build_targets():
     return {
         "mac": MacApp("mac", "Ship of Harkinian on this Mac", MAC_SAVE_DIR),
-        "sim": SimulatorApp("sim", "Ship of Harkinian in the iPhone Air simulator",
-                            SIMULATOR_UDID, SIMULATOR_BUNDLE),
+        "sim": simulator_target("sim", "Ship of Harkinian in the iPhone Air simulator",
+                                SIMULATOR_UDID, SIMULATOR_BUNDLE),
+        "vsim": simulator_target("vsim", "Ocarina Diorama in the visionOS simulator",
+                                 VISION_SIMULATOR_UDID, SIMULATOR_BUNDLE),
         "vision": DeviceApp("vision", "Ship of Harkinian on Vision Pro", VISION_PRO_UDID, OCARINA_BUNDLE),
         "diorama": DeviceApp("diorama", "Ocarina Diorama on Vision Pro", VISION_PRO_UDID, DIORAMA_BUNDLE),
         "iphone": DeviceApp("iphone", "Ship of Harkinian on the iPhone 17 Pro", IPHONE_UDID, OCARINA_BUNDLE),

@@ -34,12 +34,17 @@ refuses to write to the Mac or simulator app while that game is running.
 | --- | --- | --- |
 | `mac` | Ship of Harkinian.app on this Mac | `~/Library/Application Support/com.shipofharkinian.soh/Save` |
 | `sim` | Ship of Harkinian in the iPhone Air simulator | the simulator app's `Documents/Save` |
+| `vsim` | Ocarina Diorama in the visionOS simulator | the simulator app's `Documents/Save` |
 | `vision` | Ship of Harkinian on Vision Pro | `Documents/Save` in `io.wonderandwander.ocarina` |
 | `diorama` | Ocarina Diorama on Vision Pro | `Documents/Save` in `io.wonderandwander.ocarina.diorama` |
 | `iphone` | Ship of Harkinian on the iPhone 17 Pro | `Documents/Save` in `io.wonderandwander.ocarina` |
 
 Device ids live at the top of the script; change them there if a device is replaced.
 `--with-settings` also copies `global.sav` (audio, language and other settings).
+The `mac` "game is running" check ignores simulator copies of `soh` (their paths are
+under CoreSimulator), so a running `sim` or `vsim` game no longer blocks writes to `mac`.
+A simulator target whose app is not installed shows as not reachable instead of failing
+the whole command.
 
 ## Save fields (`describe_save`)
 
@@ -128,9 +133,14 @@ Older backups without a `target:` line are matched by their `from:` label or nam
 
 ## Checked on Dec 24 2026
 
-- `python3 -m unittest tests/test_save_transfer.py` — 22 tests pass (scene names, clock,
+- QA pass on the visionOS simulator (report: `guide-panel-qa-report.md` in the QA scratch
+  folder): `restore <folder> mac`, `sync mac sim`, `restore` back, `history`, `backups`
+  all worked; found `MacApp.is_running()` refusing `mac` writes while only the simulator
+  game ran, and the visionOS simulator not being a target. Both fixed: `vsim` target
+  added, running check now ignores CoreSimulator processes.
+- `python3 -m unittest tests/test_save_transfer.py` — 26 tests pass (scene names, clock,
   progress %, `describe_save` fields, `latest`, `sync` with backup and refusal, `history`
-  across targets and backups, JSON field names).
+  across targets and backups, JSON field names, running-process check, missing simulator app).
 - `list` read `mac`, `sim` and `iphone` (Vision Pro was offline); `history` listed the three
   live saves newest first; `backup mac` + `history` + `backups` showed the backup row with
   its new `about.txt`.
