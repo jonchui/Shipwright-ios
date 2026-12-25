@@ -10,8 +10,9 @@ extern PlayState* gPlayState;
 
 int GuideState_Read(GuideState* state) {
     PlayState* play = gPlayState;
-    // gPlayState is set only while a file is being played; gameMode can still read TITLE_SCREEN then.
-    if (play == NULL) {
+    // The title screen and file select run demo cutscenes with a PlayState too (they changed the scene
+    // and sent both guides off to a dungeon); only real play counts as where the player is.
+    if (play == NULL || gSaveContext.gameMode != GAMEMODE_NORMAL) {
         return 0;
     }
     state->scene = play->sceneNum;
