@@ -40,6 +40,8 @@ public final class GuideModel: NSObject {
     @ObservationIgnored private var activeSince: TimeInterval = 0
     /// The written guide's page for where the player is now
     @ObservationIgnored private var herePage: GuidePage?
+    /// Whether the player is adult where they are now, to pick between chapters that have two
+    @ObservationIgnored private var hereAdult = false
 
     @ObservationIgnored let webView: WKWebView
 
@@ -222,6 +224,7 @@ public final class GuideModel: NSObject {
         guard let game = readGame() else { herePage = nil; return }
         if isMasterQuest != game.isMasterQuest { isMasterQuest = game.isMasterQuest }
         herePage = GuidePage.current(for: game)
+        hereAdult = game.isAdult
         var next = follower
         let moved = next.update(game) != nil
         if next != follower { follower = next }
@@ -298,7 +301,7 @@ public final class GuideModel: NSObject {
     /// Jumps the video guide to the chapter for where the player is
     private func seekHere() {
         // The times belong to this one video, not to an address the reader set
-        guard hasChapters, follower.isFollowing, let page = herePage, let chapter = VideoGuide.chapter(for: page) else { return }
+        guard hasChapters, follower.isFollowing, let page = herePage, let chapter = VideoGuide.chapter(for: page, adult: hereAdult) else { return }
         seek(to: chapter.start)
     }
 
@@ -344,7 +347,7 @@ public final class GuideModel: NSObject {
 
     /// Where the video was left, in seconds; 0 when the game is choosing the chapter or nothing was saved
     private func videoResumeTime() -> Int {
-        let gameChooses = follower.isFollowing && herePage.flatMap(VideoGuide.chapter(for:)) != nil
+        let gameChooses = follower.isFollowing && herePage.flatMap { VideoGuide.chapter(for: $0, adult: hereAdult) } != nil
         guard !gameChooses else { return 0 }
         return max(0, UserDefaults.standard.integer(forKey: kind.timeKey))
     }
@@ -397,7 +400,7 @@ extension GuideModel: WKNavigationDelegate, WKUIDelegate {
         // A video opened on the chaptered walkthrough starts at the chapter for where the player is;
         // otherwise it goes back to where it was left
         if kind == .video {
-            if follower.isFollowing, let page = herePage, VideoGuide.chapter(for: page) != nil {
+            if follower.isFollowing, let page = herePage, VideoGuide.chapter(for: page, adult: hereAdult) != nil {
                 seekHere()
             } else {
                 resumeVideoTime()

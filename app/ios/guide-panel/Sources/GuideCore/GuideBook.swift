@@ -328,7 +328,7 @@ public enum VideoGuide {
         VideoChapter("Desert Colossus", 41385),
         VideoChapter("Spirit Temple (Child)", 42522, page: .spirit),
         VideoChapter("Gerudo Training Ground", 45330, page: .training),
-        VideoChapter("Spirit Temple (Adult)", 46228),
+        VideoChapter("Spirit Temple (Adult)", 46228, page: .spirit),
         VideoChapter("Light Arrows", 48012),
         VideoChapter("Ganon's Castle", 49389, page: .ganon),
         VideoChapter("Ganondorf", 51238),
@@ -336,9 +336,13 @@ public enum VideoGuide {
         VideoChapter("Ending and Credits", 52210),
     ]
 
-    /// The chapter for a page of the written guide; nil when the video has none for it
-    public static func chapter(for page: GuidePage) -> VideoChapter? {
-        chapters.first { $0.page == page }
+    /// The chapter for a page of the written guide; nil when the video has none for it.
+    /// Spirit Temple has a child and an adult chapter, so `adult` picks between them.
+    public static func chapter(for page: GuidePage, adult: Bool = false) -> VideoChapter? {
+        let matches = chapters.filter { $0.page == page }
+        let childChapter = matches.first { !$0.title.contains("(Adult)") }
+        let adultChapter = matches.first { $0.title.contains("(Adult)") }
+        return adult ? (adultChapter ?? childChapter) : (childChapter ?? adultChapter)
     }
 
     /// True when an address is this chaptered video (its embed or watch page)
