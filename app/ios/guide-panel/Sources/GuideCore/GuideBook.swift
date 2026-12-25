@@ -348,11 +348,14 @@ public enum VideoGuide {
 
     /// The address with YouTube's autoplay on, so the embed plays without a tap: without it the
     /// player waits on its poster and never loads the video, so there is nothing to seek or remember.
-    /// Anything that isn't the chaptered video comes back unchanged.
-    public static func autoplaying(_ url: URL) -> URL {
+    /// `start`, when positive, is where playback begins, in seconds; the player takes it from the
+    /// address itself, so it needs no script once the video appears. Anything that isn't the
+    /// chaptered video comes back unchanged.
+    public static func autoplaying(_ url: URL, from start: Int = 0) -> URL {
         guard isChaptered(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        var items = (parts.queryItems ?? []).filter { $0.name != "autoplay" }
+        var items = (parts.queryItems ?? []).filter { $0.name != "autoplay" && $0.name != "start" }
         items.append(URLQueryItem(name: "autoplay", value: "1"))
+        if start > 0 { items.append(URLQueryItem(name: "start", value: String(start))) }
         parts.queryItems = items
         return parts.url ?? url
     }

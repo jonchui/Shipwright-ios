@@ -202,6 +202,8 @@ public final class GuideModel: NSObject {
                 guard let self else { return }
                 if tick % 10 == 0 { self.look() }
                 if self.kind == .video, tick % 20 == 0, self.isShown { self.rememberVideoTime() }
+                // Hidden while still loading, the video would start by itself later, with sound
+                if self.kind == .video, tick % 10 == 0, !self.wantsShown, self.webView.url != nil { self.pauseVideo() }
                 if self.kind.followsGame { self.watchPad() }
                 tick += 1
                 try? await Task.sleep(for: .milliseconds(100))
@@ -340,9 +342,18 @@ public final class GuideModel: NSObject {
         if problem != nil, let requested { load(requested) } else { webView.reload() }
     }
 
+    /// Where the video was left, in seconds; 0 when the game is choosing the chapter or nothing was saved
+    private func videoResumeTime() -> Int {
+        let gameChooses = follower.isFollowing && herePage.flatMap(VideoGuide.chapter(for:)) != nil
+        guard !gameChooses else { return 0 }
+        return max(0, UserDefaults.standard.integer(forKey: kind.timeKey))
+    }
+
     private func load(_ url: URL) {
-        // The video guide plays on its own; the embed stays on its poster without autoplay
-        let target = kind == .video ? VideoGuide.autoplaying(url) : url
+        // The video guide plays on its own; the embed stays on its poster without autoplay. When the
+        // game isn't choosing the chapter, the address starts where the video was left, so the
+        // player begins there itself instead of waiting for a script after it appears.
+        let target = kind == .video ? VideoGuide.autoplaying(url, from: videoResumeTime()) : url
         guard webView.url != target || problem != nil else { return }
         rememberPlace()
         problem = nil
