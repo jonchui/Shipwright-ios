@@ -45,10 +45,10 @@ public final class GuideModel: NSObject {
 
     /// - Parameters:
     ///   - kind: the written walkthrough or the video guide
-    ///   - readGame: where the player is; nil when no game is being played
-    public init(kind: GuideKind = .walkthrough, readGame: @escaping @MainActor () -> GameProgress? = { nil }) {
+    ///   - readGame: where the player is; nil reads the game the app is running
+    public init(kind: GuideKind = .walkthrough, readGame: (@MainActor () -> GameProgress?)? = nil) {
         self.kind = kind
-        self.readGame = readGame
+        self.readGame = readGame ?? Self.readEngineGame
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         // The walkthrough makes no sound over the game; the video guide is for watching
@@ -63,6 +63,17 @@ public final class GuideModel: NSObject {
             webView.observe(\.canGoBack) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
             webView.observe(\.canGoForward) { [weak self] _, _ in Task { @MainActor in self?.refresh() } },
         ]
+    }
+
+    /// Where the player is, read from the engine. Both guides follow the game, so a guide made without
+    /// a reader of its own (the video guide) reads the game directly; nil when no game is being played.
+    private static func readEngineGame() -> GameProgress? {
+        var state = GuideState()
+        guard GuideState_Read(&state) != 0 else { return nil }
+        return GameProgress(scene: Int(state.scene), isAdult: state.isAdult != 0,
+                            isMasterQuest: state.isMasterQuest != 0,
+                            quest: .init(rawValue: state.questItems), hasIronBoots: state.hasIronBoots != 0,
+                            hasLens: state.hasLens != 0)
     }
 
     private func refresh() {
@@ -170,9 +181,10 @@ public final class GuideModel: NSObject {
     func disappeared() {
         rememberPlace()
         rememberVideoTime()
-        isShown = false
-        // Closed only to open again beside the game window
+        // Closed only to open again beside the game window. replace() has marked it closed already, and the new
+        // panel may have appeared by now, so isShown is left alone
         if closingToMove { closingToMove = false; return }
+        isShown = false
         pauseVideo() // a hidden panel makes no sound
         wantsShown = false // also when closed with the system's own button
     }
@@ -204,7 +216,8 @@ public final class GuideModel: NSObject {
     }
 
     private func look() {
-        guard let game = readGame() else { return }
+        // No game being played: nothing is choosing the video's chapter
+        guard let game = readGame() else { herePage = nil; return }
         if isMasterQuest != game.isMasterQuest { isMasterQuest = game.isMasterQuest }
         herePage = GuidePage.current(for: game)
         var next = follower
@@ -229,19 +242,35 @@ public final class GuideModel: NSObject {
 
     /// Jumps the video to a time, in seconds from its start. It does not start playing by itself.
     private func seek(to seconds: Int) {
-        // The embed's player appears some time after the page finishes loading, so wait for it
+        // The embed's player appears some time after the page finishes loading (the simulator takes
+        // about 15 s), and only then loads the video; a time set before its metadata is in is lost,
+        // and the player can reset it once more as it starts. So keep checking for up to two minutes:
+        // set the time whenever it is behind the target, and stop once it has held near it for 2 s.
+        // A newer seek replaces the one still running, so two never fight over the player.
         let script = """
         (function () {
+          if (window.guideSeek) clearInterval(window.guideSeek);
           var t = \(seconds);
-          function go() {
-            var v = document.querySelector('video');
-            if (!v) return false;
-            v.currentTime = t;
-            return true;
-          }
-          if (go()) return;
+          var settled = 0;
           var tries = 0;
-          var id = setInterval(function () { if (go() || ++tries > 40) clearInterval(id); }, 250);
+          function stop() {
+            clearInterval(window.guideSeek);
+            window.guideSeek = 0;
+          }
+          window.guideSeek = setInterval(function () {
+            var v = document.querySelector('video');
+            if (v && v.readyState >= 1) {
+              var ahead = v.currentTime - t;
+              if (ahead < -2 || ahead > 30) {
+                v.currentTime = t;
+                settled = 0;
+              } else {
+                settled += 1;
+                if (settled >= 8) { stop(); return; }
+              }
+            }
+            if (++tries > 480) stop();
+          }, 250);
         })()
         """
         webView.evaluateJavaScript(script)
@@ -312,15 +341,17 @@ public final class GuideModel: NSObject {
     }
 
     private func load(_ url: URL) {
-        guard webView.url != url || problem != nil else { return }
+        // The video guide plays on its own; the embed stays on its poster without autoplay
+        let target = kind == .video ? VideoGuide.autoplaying(url) : url
+        guard webView.url != target || problem != nil else { return }
         rememberPlace()
         problem = nil
-        requested = url
-        var request = URLRequest(url: url)
+        requested = target
+        var request = URLRequest(url: target)
         // YouTube refuses its embed in WKWebView ("Error 153/152: Video player configuration
         // error") unless the request carries a Referer from a third-party site: none gave 153,
         // youtube.com itself gave 152.
-        if let host = url.host, host.contains("youtube.com") || host.contains("youtu.be") {
+        if let host = target.host, host.contains("youtube.com") || host.contains("youtu.be") {
             request.setValue("https://www.zeldadungeon.net/", forHTTPHeaderField: "Referer")
         }
         webView.load(request)

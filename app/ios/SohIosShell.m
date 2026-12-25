@@ -10,6 +10,7 @@
 // captures the true landscape framebuffer and is the verification source.
 #import <GameController/GameController.h>
 #include <dlfcn.h> // R17 part B: dladdr, to name a terminating C++ exception
+#include <stdlib.h> // exit(), for the ornament's Quit button (SohIos_QuitApp)
 #include <objc/runtime.h> // iOS 27 scene-config hook grafted onto SDL's app delegate
 #import <AVFAudio/AVFAudio.h>
 #import <QuartzCore/QuartzCore.h>
@@ -2064,6 +2065,19 @@ void SohIos_MarkCleanExit(const char* why) {
         fsync(fd);
         close(fd);
     }
+}
+
+// The ornament's Quit (X) button. Same goodbye as a resign — the settings are
+// written and the clean-exit marker appended to vr-heartbeat.txt — then the
+// process ends. Order matters: exit() runs nothing after it, so both writes
+// happen first. Callers that were in an immersive mode leave it first (Swift
+// dismisses the space and Soh_Exit3DFinalize restores the user's own CVars),
+// so the config flushed here is the one they would have kept.
+void SohIos_QuitApp(void) {
+    SohIos_FlushConfig("quit");
+    SohIos_MarkCleanExit("quit");
+    NSLog(@"[SohIosShell] quit from ornament: config flushed, clean-exit marker written");
+    exit(0);
 }
 
 // Async-signal-safe enough for a handler: no malloc, no NSLog, no stdio.

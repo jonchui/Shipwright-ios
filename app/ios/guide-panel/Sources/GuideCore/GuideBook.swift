@@ -345,6 +345,17 @@ public enum VideoGuide {
     public static func isChaptered(_ url: URL?) -> Bool {
         url?.absoluteString.contains(videoID) ?? false
     }
+
+    /// The address with YouTube's autoplay on, so the embed plays without a tap: without it the
+    /// player waits on its poster and never loads the video, so there is nothing to seek or remember.
+    /// Anything that isn't the chaptered video comes back unchanged.
+    public static func autoplaying(_ url: URL) -> URL {
+        guard isChaptered(url), var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        var items = (parts.queryItems ?? []).filter { $0.name != "autoplay" }
+        items.append(URLQueryItem(name: "autoplay", value: "1"))
+        parts.queryItems = items
+        return parts.url ?? url
+    }
 }
 
 /// A button held down: true once per hold, so a tap keeps doing what it does in the game

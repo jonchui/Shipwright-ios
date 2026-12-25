@@ -1060,6 +1060,10 @@ struct SohRootView: View {
                     } label: {
                         Image(systemName: "gearshape.fill")
                     }
+                    // Ends the session: leave any immersive mode first (the
+                    // same way the Exit button does, so the VR-tuned CVars are
+                    // restored and saved), then flush and terminate in ObjC.
+                    Button("Quit", systemImage: "xmark") { quitApp() }
                 }
                 .font(.title3)
                 .buttonStyle(.borderless)
@@ -1131,6 +1135,28 @@ struct SohRootView: View {
                     }
                 }
             }
+    }
+
+    /// Quit (X): dismiss an open immersive space, finalize the mode switch so
+    /// the user's own enhancement settings are restored and written, then hand
+    /// off to the shell, which flushes the config, appends the clean-exit
+    /// marker and exits. Does not return.
+    @MainActor
+    private func quitApp() {
+        Task { @MainActor in
+            if model.immersive {
+                if SohDiorama_IsActive() != 0 {
+                    Soh_EnterDiorama(false)
+                } else if SohVR_IsActive() != 0 {
+                    Soh_EnterVR(false)
+                } else {
+                    Soh_Enter3D(false)
+                }
+                await dismissImmersiveSpace()
+                Soh_Exit3DFinalize()
+            }
+            SohIos_QuitApp()
+        }
     }
 }
 

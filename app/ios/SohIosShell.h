@@ -32,6 +32,10 @@ SohSaveResult SohIos_GetSaveResult(void);
 // So that a request the game never got to is not carried out later.
 void SohIos_CancelSave(void);
 
+// The ornament's Quit button: flush the config, write the clean-exit marker,
+// then terminate the process. Does not return.
+void SohIos_QuitApp(void);
+
 #ifdef __cplusplus
 }
 #endif

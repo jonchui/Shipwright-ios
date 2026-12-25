@@ -72,3 +72,11 @@ and `scripts/test-diorama.sh` (312 checks). Device build:
 6. Hiding and reopening a guide brings it back in the same place; the game window never blanks.
 7. No `Unable to present a WindowGroup` / `ignored the request` errors in the simulator log after
    toggling the guides (`xcrun simctl spawn <udid> log show --last 2m --predicate 'process == "soh"'`).
+
+## Planned (P2)
+
+- **R11 Quit from the main screen.** A Quit (X) button in the game window's ornament ends the
+  session cleanly: flush config, write the clean-exit marker, stop the engine, terminate the app.
+- **R12 Saved sessions list.** A list of the saved games with date/time and where the player was
+  (scene / dungeon), read from the save files, with the ability to load a chosen save — and to
+  save, then load from the last saved. Plan: `docs/save-sessions-plan.md`.
