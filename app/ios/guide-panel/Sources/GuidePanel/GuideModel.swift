@@ -40,7 +40,7 @@ public final class GuideModel: NSObject {
     @ObservationIgnored private var anchor = WindowAnchor()
     @ObservationIgnored private var latestWindowPoint: WindowAnchor.Point?
     @ObservationIgnored private var replaceTask: Task<Void, Never>?
-    @ObservationIgnored private var wantsShown = false
+    private var wantsShown = false
     @ObservationIgnored private var closingToMove = false
     @ObservationIgnored private var lastReplace: TimeInterval = 0
     @ObservationIgnored private var isActive = true
@@ -446,6 +446,7 @@ public final class GuideModel: NSObject {
     }
 }
 
+@available(iOS 17.0, *)
 extension GuideModel: WKNavigationDelegate, WKUIDelegate {
     public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {

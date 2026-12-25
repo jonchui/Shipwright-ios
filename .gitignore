@@ -19,6 +19,7 @@ DerivedData/
 *.dylib
 
 # Captured artifacts — keep the dir, ignore heavy contents
+/artifacts/guide-ios/
 /artifacts/*.mov
 /artifacts/*.mp4
 /artifacts/*.trace

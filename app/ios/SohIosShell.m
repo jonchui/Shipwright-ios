@@ -3440,7 +3440,6 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
         SohGuide_Show(on ? 1 : 0);
         return [NSString stringWithFormat:@"ok guide %@", on ? @"on" : @"off"];
     }
-#if TARGET_OS_VISION
     if ([cmd isEqualToString:@"logtail"]) {
         int lines = tok.count >= 2 ? MAX(10, MIN(400, tok[1].intValue)) : 80;
         NSString* dir = [NSString stringWithFormat:@"%s/Documents/logs", getenv("HOME")];

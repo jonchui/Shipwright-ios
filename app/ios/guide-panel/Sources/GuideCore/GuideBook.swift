@@ -125,7 +125,7 @@ public enum GuideAddress {
         guard !trimmed.isEmpty else { return nil }
         let typed = trimmed.contains("://") ? trimmed : "https://" + trimmed
         guard let url = URL(string: typed), let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https", let host = url.host(), host.contains(".") else { return nil }
+              scheme == "http" || scheme == "https", let host = url.host, host.contains(".") else { return nil }
         return url
     }
 }

@@ -79,6 +79,7 @@ public struct GuideIosRootView: View {
             content(layout)
         }
         .background(Color(.systemBackground))
+        .ignoresSafeArea()
     }
 
     private func header(_ layout: GuideLayout) -> some View {

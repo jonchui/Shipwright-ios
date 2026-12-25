@@ -82,7 +82,8 @@ public final class GuideSyncController {
     public func start() {
         guard observer == nil else { return }
         observer = NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification,
-                                                          object: NSUbiquitousKeyValueStore.default) { [weak self] _ in
+                                                          object: NSUbiquitousKeyValueStore.default,
+                                                          queue: .main) { [weak self] _ in
             Task { @MainActor in self?.receiveExternal() }
         }
         guard isEnabled else { return }
