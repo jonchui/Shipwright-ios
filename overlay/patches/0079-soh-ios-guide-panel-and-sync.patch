@@ -13,7 +13,7 @@ visionOS target picks it up from the same property. Automatic signing fills in t
 
 --- a/soh/CMakeLists.txt
 +++ b/soh/CMakeLists.txt
-@@ -1056,8 +1056,48 @@
+@@ -1056,8 +1056,51 @@
  )
  
  INSTALL(FILES ${CMAKE_CURRENT_BINARY_DIR}/soh.rpx ${CMAKE_CURRENT_BINARY_DIR}/soh.wuhb DESTINATION . COMPONENT ship)
@@ -53,8 +53,11 @@ visionOS target picks it up from the same property. Automatic signing fills in t
 +    add_dependencies(${PROJECT_NAME} sohiosshellswift)
 +endif()
 +
-+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" OR SOH_VISIONOS)
++option(SOH_GUIDE_ICLOUD "Sign with the iCloud key-value store entitlement for guide sync" OFF)
++if((CMAKE_SYSTEM_NAME STREQUAL "iOS" OR SOH_VISIONOS) AND SOH_GUIDE_ICLOUD)
 +    # Overlay 0079: the guide's shared place uses iCloud's key-value store; the entitlement names the store.
++    # Only when the team's App ID and provisioning profile carry the iCloud capability: automatic signing
++    # cannot add it headlessly, so builds default to no entitlement (sync stays local-only on device).
 +    set_target_properties(${PROJECT_NAME} PROPERTIES
 +        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${SOH_IOS_SHELL_DIR}/guide-panel/Support/GuidePanel.entitlements")
 +endif()

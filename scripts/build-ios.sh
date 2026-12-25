@@ -38,7 +38,8 @@ cmake --no-warn-unused-cli -S "$ROOT/vendor/Shipwright" -B "$BUILD" -GXcode \
     "-DSOH_O2R_PATH=$SOH_O2R" \
     "-DSOH_IOS_SHELL_DIR=$ROOT/app/ios" \
     "-DSOH_IOS_BUNDLE_IDENTIFIER=${SOH_BUNDLE_ID:-com.rebelancap.soh}" \
-    "-DSOH_IOS_DEVELOPMENT_TEAM=$TEAM"
+    "-DSOH_IOS_DEVELOPMENT_TEAM=$TEAM" \
+    "-DSOH_GUIDE_ICLOUD=${SOH_GUIDE_ICLOUD:-OFF}"
 
 cmake --build "$BUILD" --config Release --target soh --parallel 12 -- -allowProvisioningUpdates
 

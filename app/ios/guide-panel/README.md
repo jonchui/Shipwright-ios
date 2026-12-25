@@ -89,7 +89,11 @@ on and says so; the place then stays on that device.
 
 Both devices must be signed in to the **same iCloud account** (key-value storage is per Apple ID)
 and both builds must carry the `guide-panel/Support/GuidePanel.entitlements` iCloud key-value
-store entitlement with the same store name. `guide sync on|off` and the `syncEnabled`,
+store entitlement with the same store name. That entitlement needs the iCloud capability on the
+team's App ID and provisioning profile, which automatic signing cannot add headlessly, so builds
+leave it off unless asked: pass `SOH_GUIDE_ICLOUD=ON` to `scripts/build-ios.sh` (or
+`-DSOH_GUIDE_ICLOUD=ON` to CMake for visionOS) once the capability is enabled. Without it the
+switch still turns on and the guide stays on that device. `guide sync on|off` and the `syncEnabled`,
 `syncRevision`, `syncStatus` lines of `guide status` do the same from the console.
 
 Tests: `scripts/test-guide-core.sh` (GuideCore, including the sync rules and layout planner).
