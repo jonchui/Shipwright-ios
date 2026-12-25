@@ -51,5 +51,5 @@ Changes from the first copy, all on the mvps branch too:
   The scene handler now only re-attaches a window whose own scene is gone (a real reconnect).
 - YouTube's embed refuses WKWebView with Error 153 (no Referer) or 152 (Referer youtube.com); the
   video guide's loads carry a Referer from zeldadungeon.net, and the video plays.
-- The video guide stands right of the game window like the written guide, not chained off the
-  walkthrough's window (which pushed it off screen).
+- The written guide stands left of the game window and the video guide stands right of it; both are
+  placed off the game window, not chained off each other (which pushed the video off screen).
