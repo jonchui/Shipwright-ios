@@ -72,17 +72,21 @@ func samePageIgnoresOnlyHowTheVideoWasOpened(first: String?, second: String?, ex
 
 @Test(arguments: [
     // Ordinary playback between one-second samples is not a jump
-    (19342.0, 19343.0, false),
-    (19342.0, 19345.0, false), // a stalled sample is still not a jump
+    (19342.0, 19343.0, 1.0, false),
+    // A paused video stays put: not a jump, however long the pause
+    (19342.0, 19342.0, 1.0, false),
+    (19342.0, 19342.0, 5.0, false),
+    // A stalled sample is still not a jump
+    (19342.0, 19345.0, 1.0, false),
     // Picking a chapter, dragging the scrubber or following the game is
-    (19342.0, 27089.0, true),
-    (19342.0, 19320.0, true),
-    (19342.0, 0.0, true),
+    (19342.0, 27089.0, 1.0, true),
+    (19342.0, 19320.0, 1.0, true),
+    (19342.0, 0.0, 1.0, true),
     // A small backward correction is not
-    (19342.0, 19339.0, false),
+    (19342.0, 19339.0, 1.0, false),
 ])
-func isJumpTellsASeekFromPlayback(expected: Double, observed: Double, jump: Bool) {
-    #expect(GuideSyncRule.isJump(from: expected, to: observed) == jump)
+func isJumpTellsASeekFromPlayback(last: Double, observed: Double, elapsed: Double, jump: Bool) {
+    #expect(GuideSyncRule.isJump(from: last, to: observed, elapsed: elapsed) == jump)
 }
 
 @Test(arguments: [

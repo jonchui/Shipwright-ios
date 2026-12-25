@@ -9,10 +9,12 @@ import GuideCore
 /// A guide's window. Add it to the app's scenes; `beside` is the id of the game's window.
 public struct GuideScene: Scene {
     let guide: GuideModel
+    let sync: GuideSyncController
     let gameWindow: String
 
-    public init(guide: GuideModel, beside gameWindow: String) {
+    public init(guide: GuideModel, sync: GuideSyncController, beside gameWindow: String) {
         self.guide = guide
+        self.sync = sync
         self.gameWindow = gameWindow
     }
 
@@ -20,7 +22,7 @@ public struct GuideScene: Scene {
         // WindowGroup, not Window: Window needs visionOS 26, and the app runs on visionOS 2.
         // Always opened with the same value, so a second open brings the panel forward instead of adding another.
         WindowGroup(guide.kind.title, id: guide.kind.windowID, for: String.self) { _ in
-            GuidePanelView(guide: guide)
+            GuidePanelView(guide: guide, sync: sync)
         }
         .defaultSize(width: guide.kind == .video ? 1280 : 520, height: guide.kind == .video ? 720 : 760)
         .defaultWindowPlacement { _, context in
@@ -48,7 +50,9 @@ public struct GuideScene: Scene {
 
 struct GuidePanelView: View {
     let guide: GuideModel
+    let sync: GuideSyncController
     @State private var editingAddress = false
+    @State private var showingSync = false
 
     var body: some View {
         Group {
@@ -72,6 +76,7 @@ struct GuidePanelView: View {
                         }
                         Button("Address", systemImage: "link") { editingAddress = true }
                             .help("Open a web address of your own")
+                        GuideSyncButton(sync: sync) { showingSync = true }
                         Button("Hide", systemImage: "xmark") { guide.hide() }
                     }
                     .labelStyle(.iconOnly)
@@ -93,6 +98,9 @@ struct GuidePanelView: View {
         .onDisappear { guide.disappeared() }
         .sheet(isPresented: $editingAddress) {
             GuideAddressSheet(guide: guide)
+        }
+        .sheet(isPresented: $showingSync) {
+            GuideSyncSheet(sync: sync)
         }
     }
 
@@ -128,6 +136,7 @@ struct GuidePanelView: View {
             }
             Button("Address", systemImage: "link") { editingAddress = true }
                 .help("Open a web address of your own")
+            GuideSyncButton(sync: sync) { showingSync = true }
             ProgressView().opacity(guide.isLoading ? 1 : 0)
             Spacer()
             if guide.kind.followsGame {
@@ -186,6 +195,18 @@ private struct GuideBrowser: UIViewRepresentable {
     func updateUIView(_ view: WKWebView, context: Context) {}
 }
 
+/// Turns sharing the guide's place between devices on and off; tinted while it is on
+private struct GuideSyncButton: View {
+    let sync: GuideSyncController
+    let action: () -> Void
+
+    var body: some View {
+        Button("Sync", systemImage: sync.isEnabled ? "checkmark.icloud" : "icloud", action: action)
+            .foregroundStyle(sync.isEnabled ? Color.accentColor : Color.primary)
+            .help("Share the guide's place between devices")
+    }
+}
+
 /// Shows and hides a guide
 public struct GuideButton: View {
     let guide: GuideModel
@@ -220,6 +241,7 @@ private struct GuideHost: ViewModifier {
             // Only the game window moves the panel, and only while the app is in front
             .onChange(of: scenePhase) { _, phase in
                 guide.appActiveChanged(phase == .active)
+                if phase == .active { guide.sync?.refresh() }
             }
             .onAppear {
                 // Kept after this window closes, so the gamepad can still open the guide in the diorama
@@ -230,6 +252,7 @@ private struct GuideHost: ViewModifier {
                 }
                 guide.appActiveChanged(scenePhase == .active)
                 guide.start()
+                guide.sync?.start()
             }
     }
 }

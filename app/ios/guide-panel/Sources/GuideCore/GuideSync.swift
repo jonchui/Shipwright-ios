@@ -107,11 +107,13 @@ public enum GuideSyncRule {
         return parts.url ?? url
     }
 
-    /// True when the video has jumped: it is further from where playback alone would have taken it than
-    /// `tolerance` seconds. Picking a chapter, dragging the scrubber and following the game all jump;
-    /// ordinary playback does not.
-    public static func isJump(from expected: Double, to observed: Double, tolerance: Double = 4) -> Bool {
-        abs(observed - expected) > tolerance
+    /// True when the video has jumped: since the last sample `elapsed` seconds ago it moved neither as far as
+    /// playback would have (about `elapsed` seconds) nor stayed put (a paused video), but further than
+    /// `tolerance` seconds from both. Picking a chapter, dragging the scrubber and following the game all jump;
+    /// ordinary playback and a pause do not.
+    public static func isJump(from last: Double, to observed: Double, elapsed: Double, tolerance: Double = 4) -> Bool {
+        let moved = observed - last
+        return abs(moved) > tolerance && abs(moved - elapsed) > tolerance
     }
 
     /// True when the written guide's place has moved enough to be worth sharing: another page, or a scroll

@@ -1,0 +1,67 @@
+Overlay patch 0078: THE GUIDE PANEL ON iPHONE AND iPAD, AND ITS SHARED PLACE BETWEEN DEVICES.
+
+WHAT. The guide panel (app/ios/guide-panel) is built into the iOS app too. Its Swift files
+(GuideBook, GuideSync, GuideModel, GuideSyncController, GuideUbiquitousStore, GuideIosView,
+GuideIosShell) join a new flag-clean Swift static library, sohiosshellswift, linked into soh
+with -force_load; GuideState.c joins the iOS soh target as it does on visionOS. SohIosShell.m
+calls SohGuideIos_Install when the touch overlay is in (see the app/ios changes), and the
+`guide` console command is no longer visionOS-only.
+
+The app target carries guide-panel/Support/GuidePanel.entitlements, which names the iCloud
+key-value store (NSUbiquitousKeyValueStore) the guide's shared place travels through; the
+visionOS target picks it up from the same property. Automatic signing fills in the team prefix.
+
+--- a/soh/CMakeLists.txt
++++ b/soh/CMakeLists.txt
+@@ -295,6 +295,29 @@
+             "-framework CompositorServices" "-framework ARKit" "-framework AVFAudio")
+         add_dependencies(${PROJECT_NAME} sohvisionswift)
+     endif()
++    if(NOT SOH_VISIONOS)
++        # Overlay 0078: the guide panel on iPhone and iPad (app/ios/guide-panel). The same guide sources as
++        # visionOS, plus the iOS overlay that hosts it over the game window, in its own flag-clean Swift
++        # target; GuideState.c reads the engine, so it joins soh.
++        enable_language(Swift)
++        add_library(sohiosshellswift STATIC
++            "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuideCore/GuideBook.swift"
++            "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuideCore/GuideSync.swift"
++            "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideModel.swift"
++            "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideSyncController.swift"
++            "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideUbiquitousStore.swift"
++            "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideIosView.swift"
++            "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideIosShell.swift")
++        set_target_properties(sohiosshellswift PROPERTIES
++            XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
++            XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${SOH_IOS_SHELL_DIR}/SohIos-Bridging-Header.h")
++        target_sources(${PROJECT_NAME} PRIVATE "${SOH_IOS_SHELL_DIR}/guide-panel/Engine/GuideState.c")
++        target_link_libraries(${PROJECT_NAME} PRIVATE
++            "-Wl,-force_load,$<TARGET_FILE:sohiosshellswift>"
++            "-L$(SDKROOT)/usr/lib/swift"
++            "-framework WebKit" "-framework SwiftUI")
++        add_dependencies(${PROJECT_NAME} sohiosshellswift)
++    endif()
+     # soh.o2r is a ROM-independent build artifact that must be produced by a
+     # HOST build (GenerateSohOtr) and is bundled as a resource.
+     set(SOH_O2R_PATH "" CACHE FILEPATH "Path to a host-built soh.o2r to bundle")
+@@ -438,6 +461,8 @@
+         XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic"
+         XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+         XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME "AppIcon"
++        # Overlay 0078: the guide's shared place uses iCloud's key-value store; the entitlement names it.
++        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${SOH_IOS_SHELL_DIR}/guide-panel/Support/GuidePanel.entitlements"
+         # Required for xcodebuild archive to produce an app archive (not a
+         # generic one) from a CMake-generated project.
+         XCODE_ATTRIBUTE_INSTALL_PATH "$(LOCAL_APPS_DIR)"
+@@ -1065,7 +1090,11 @@
+     target_sources(sohvisionswift PRIVATE
+         "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuideCore/GuideBook.swift"
+         "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideModel.swift"
+-        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuidePanelView.swift")
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuidePanelView.swift"
++        # Overlay 0078: the guide's shared place between devices (rules, controller, iCloud store).
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuideCore/GuideSync.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideSyncController.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideUbiquitousStore.swift")
+     target_sources(${PROJECT_NAME} PRIVATE "${SOH_IOS_SHELL_DIR}/guide-panel/Engine/GuideState.c")
+ endif()
+ 

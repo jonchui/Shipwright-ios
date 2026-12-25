@@ -73,6 +73,16 @@ and `scripts/test-diorama.sh` (312 checks). Device build:
 7. No `Unable to present a WindowGroup` / `ignored the request` errors in the simulator log after
    toggling the guides (`xcrun simctl spawn <udid> log show --last 2m --predicate 'process == "soh"'`).
 
+- **R13 iPhone and iPad.** The same guide panel (written guide and video guide, same pages and
+  video links) shows on iPhone and iPad, laid out for the screen: one guide at a time with a
+  Guide / Video guide switch on an iPhone; the written guide left and the video right on an iPad
+  when both are on. A Guide button over the game opens it; with no guide open the game keeps every
+  touch.
+- **R14 Optional two-way guide-position sync.** A switch (off by default) shares the written
+  guide's page and scroll and the video's page and playback time between devices through iCloud's
+  key-value store. Either device can move either guide; both settle on the same place by the
+  shared rule in `GuideCore/GuideSync.swift`. Degrades to local-only with no iCloud account.
+
 ## Planned (P2)
 
 - **R11 Quit from the main screen.** A Quit (X) button in the game window's ornament ends the
