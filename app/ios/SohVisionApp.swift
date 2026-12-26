@@ -1172,6 +1172,13 @@ enum SohGuide {
                             hasLens: state.hasLens != 0)
     }
     static let video = GuideModel(kind: .video)
+    /// Shares the guides' place with the other device (iPhone/iPad) when the reader turns it on
+    static let sync: GuideSyncController = {
+        let controller = GuideSyncController(store: UbiquitousGuideSyncStore(), walkthrough: model, video: video)
+        model.sync = controller
+        video.sync = controller
+        return controller
+    }()
 }
 
 /// The remote console's `guide on|off` and `guide video on|off` (simulator builds), where no gamepad can hold Create.
@@ -1186,6 +1193,14 @@ func SohGuide_Show(_ on: Int32) {
 func SohGuide_ShowVideo(_ on: Int32) {
     Task { @MainActor in
         if on != 0 { SohGuide.video.show() } else { SohGuide.video.hide() }
+    }
+}
+
+/// The remote console's `guide sync on|off`: turns sharing the guides' place between devices on or off.
+@_cdecl("SohGuide_SetSync")
+func SohGuide_SetSync(_ on: Int32) {
+    Task { @MainActor in
+        SohGuide.sync.setEnabled(on != 0)
     }
 }
 
@@ -1208,6 +1223,9 @@ func SohGuide_WriteStatus() {
             "videoShown=\(video.isShown ? 1 : 0)",
             "videoPage=\(video.webView.url?.absoluteString ?? "-")",
             "videoProblem=\(video.problem ?? "-")",
+            "syncEnabled=\(SohGuide.sync.isEnabled ? 1 : 0)",
+            "syncRevision=\(SohGuide.sync.revision)",
+            "syncStatus=\(SohGuide.sync.statusLine)",
         ].joined(separator: "\n") + "\n"
         try? text.write(to: URL.documentsDirectory.appending(path: "guide-status.txt"),
                         atomically: true, encoding: .utf8)
@@ -1346,7 +1364,7 @@ struct SohVisionApp: App {
         .upperLimbVisibility(.hidden)
 
         // The walkthrough panel and the video guide: stand beside the game window, or within reach in the diorama.
-        GuideScene(guide: guide, beside: "Game")
-        GuideScene(guide: videoGuide, beside: "Game")
+        GuideScene(guide: guide, sync: SohGuide.sync, beside: "Game")
+        GuideScene(guide: videoGuide, sync: SohGuide.sync, beside: "Game")
     }
 }

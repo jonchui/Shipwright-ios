@@ -6,14 +6,29 @@ The walkthrough window beside the game. Copied from `jonchui/mvps`, `guide-panel
 | File | What |
 |---|---|
 | `Sources/GuideCore/GuideBook.swift` | Which page for which place, following, the button hold, the window anchor. Plain Swift |
-| `Sources/GuidePanel/GuideModel.swift` | The browser, the hold watcher, the page memory, re-placing beside the window |
-| `Sources/GuidePanel/GuidePanelView.swift` | The window, its toolbar, the Guide button, the host modifier |
+| `Sources/GuideCore/GuideSync.swift` | The shared place between devices: the state both keep, the rule that picks the same winner on both, the text codec, the store protocol, the iPhone/iPad layout planner. Plain Swift |
+| `Sources/GuidePanel/GuideModel.swift` | The browser, the hold watcher, the page memory, re-placing beside the window, taking and reading back a place for sync |
+| `Sources/GuidePanel/GuidePanelView.swift` | The visionOS window, its toolbar, the Guide button, the host modifier |
+| `Sources/GuidePanel/GuideSyncController.swift` | Samples the guides, publishes changes, applies the other device's place, the sync sheet |
+| `Sources/GuidePanel/GuideUbiquitousStore.swift` | The store in iCloud's key-value store (`NSUbiquitousKeyValueStore`) |
+| `Sources/GuidePanel/GuideIosView.swift` | The iPhone/iPad panel: Guide button, written/video tabs, side-by-side on iPad |
+| `Sources/GuidePanel/GuideIosShell.swift` | The iOS host over the game window, and the console's `guide` entry points |
+| `Support/GuidePanel.entitlements` | Names the iCloud key-value store the shared place travels through |
 | `Engine/GuideState.c`, `.h` | Reads the scene and progress from the engine. Reads only |
+| `Tests/GuideCoreTests/` | Table tests for GuideCore (`swift test --package-path app/ios/guide-panel`) |
 
 How it joins the build: overlay patch `0077-soh-visionos-guide-panel.patch` adds the Swift files
 to `sohvisionswift` and `GuideState.c` to `soh`. `SohVision-Bridging-Header.h` imports
 `GuideState.h`; `SohVisionApp.swift` owns the `GuideModel`, gives the game window the id `Game`,
 hosts the panel, puts `GuideButton` in the ornament and adds `GuideScene` among the scenes.
+
+On iPhone and iPad, overlay patch `0079-soh-ios-guide-panel-and-sync.patch` builds the same guide
+sources into `sohiosshellswift` (with `SohIos-Bridging-Header.h` for `GuideState.h`) and links it
+into `soh`; `GuideState.c` joins the iOS `soh` target. `SohIosShell.m` calls `SohGuideIos_Install`
+when the touch overlay is in. A **Guide** button sits over the game at the top left; it opens the
+panel over the game: one guide at a time with a Guide / Video guide switch on an iPhone, and the
+written guide left with the video right on an iPad when both are on. `guide on`, `guide video on`
+and `guide status` work from the remote console on iOS too.
 
 The guide is loaded live from zeldadungeon.net, the N64 walkthrough (not the Switch 2 remake's
 wiki walkthrough); nothing of its text or pictures is stored here.
@@ -53,3 +68,32 @@ Changes from the first copy, all on the mvps branch too:
   video guide's loads carry a Referer from zeldadungeon.net, and the video plays.
 - The written guide stands left of the game window and the video guide stands right of it; both are
   placed off the game window, not chained off each other (which pushed the video off screen).
+
+## Sharing the guide's place between devices (iPhone / iPad)
+
+Off by default. The **Sync** button (the cloud icon in the guide's toolbar, on Vision Pro and on
+iPhone/iPad) opens a switch: **Sync the guide and video position**. While it is on, each device
+looks at its guides once a second:
+
+- the written guide shares a new page (following the game counts) and its scroll, when the scroll
+  moved more than 24 points;
+- the video shares a jump — a chapter picked, the scrubber dragged, the game following — not
+  ordinary playback or a pause.
+
+Every change is written as a new revision of one value in iCloud's key-value store
+(`NSUbiquitousKeyValueStore`, key `guide.sync.state`). Both devices apply the same rule
+(`GuideSyncRule.order`): the higher revision wins, then the later write, then the device id. Either
+device can move either guide. A device that receives a newer copy opens that page and scrolls or
+seeks to its place and stops following its own game. With no iCloud account the switch still turns
+on and says so; the place then stays on that device.
+
+Both devices must be signed in to the **same iCloud account** (key-value storage is per Apple ID)
+and both builds must carry the `guide-panel/Support/GuidePanel.entitlements` iCloud key-value
+store entitlement with the same store name. That entitlement needs the iCloud capability on the
+team's App ID and provisioning profile, which automatic signing cannot add headlessly, so builds
+leave it off unless asked: pass `SOH_GUIDE_ICLOUD=ON` to `scripts/build-ios.sh` (or
+`-DSOH_GUIDE_ICLOUD=ON` to CMake for visionOS) once the capability is enabled. Without it the
+switch still turns on and the guide stays on that device. `guide sync on|off` and the `syncEnabled`,
+`syncRevision`, `syncStatus` lines of `guide status` do the same from the console.
+
+Tests: `scripts/test-guide-core.sh` (GuideCore, including the sync rules and layout planner).

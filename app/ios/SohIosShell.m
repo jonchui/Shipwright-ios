@@ -3405,6 +3405,9 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
             tok.count >= 2 ? [tok subarrayWithRange:NSMakeRange(1, tok.count - 1)] : @[];
         return SohVR_HandleCommand(args);
     }
+#endif
+    // Overlay 0079: the guide panel exists on visionOS and on iPhone/iPad, so this block is outside the
+    // vision-only one above.
     if ([cmd isEqualToString:@"guide"]) {
         // The walkthrough panel: `guide on` / `guide off` opens and closes it (the
         // simulator has no gamepad to hold Create on), and `guide status` says
@@ -3412,12 +3415,19 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
         extern void SohGuide_Show(int on);
         extern void SohGuide_ShowVideo(int on);
         extern void SohGuide_WriteStatus(void);
+        extern void SohGuide_SetSync(int on);
         NSString* what = tok.count >= 2 ? tok[1].lowercaseString : @"on";
         if ([what isEqualToString:@"video"]) {
             NSString* state = tok.count >= 3 ? tok[2].lowercaseString : @"on";
             BOOL on = ![state isEqualToString:@"off"];
             SohGuide_ShowVideo(on ? 1 : 0);
             return [NSString stringWithFormat:@"ok guide video %@", on ? @"on" : @"off"];
+        }
+        if ([what isEqualToString:@"sync"]) {
+            NSString* state = tok.count >= 3 ? tok[2].lowercaseString : @"on";
+            BOOL on = ![state isEqualToString:@"off"];
+            SohGuide_SetSync(on ? 1 : 0);
+            return [NSString stringWithFormat:@"ok guide sync %@", on ? @"on" : @"off"];
         }
         if ([what isEqualToString:@"status"]) {
             SohGuide_WriteStatus();
@@ -3430,7 +3440,6 @@ static NSString* SohIos_HandleConsoleLine(NSString* line) {
         SohGuide_Show(on ? 1 : 0);
         return [NSString stringWithFormat:@"ok guide %@", on ? @"on" : @"off"];
     }
-#endif
     if ([cmd isEqualToString:@"logtail"]) {
         int lines = tok.count >= 2 ? MAX(10, MIN(400, tok[1].intValue)) : 80;
         NSString* dir = [NSString stringWithFormat:@"%s/Documents/logs", getenv("HOME")];
@@ -6557,6 +6566,14 @@ static void SohIos_InstallOverlay(UIWindow* window) {
     }
 #endif
     NSLog(@"[SohIosShell] touch overlay installed (%.0fx%.0f)", host.bounds.size.width, host.bounds.size.height);
+#if !TARGET_OS_VISION
+    // Overlay 0079: the guide panel (app/ios/guide-panel) over the game window. Its Guide button is a small
+    // hosted SwiftUI view in the top-left corner; opening a guide grows it over the whole window.
+    {
+        extern void SohGuideIos_Install(void* window);
+        SohGuideIos_Install((__bridge void*)window);
+    }
+#endif
     SohIos_AttachVirtualPad();
     SohIos_ScheduleSelfTest();
 }

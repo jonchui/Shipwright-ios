@@ -1,4 +1,4 @@
-#if os(visionOS)
+#if os(visionOS) || os(iOS)
 import GameController
 import Observation
 import SwiftUI
@@ -10,11 +10,15 @@ import GuideCore
 /// A guide's browser and whether it is showing. The browser stays alive while the panel is hidden, so it comes
 /// back on the same line of the same page. There are two: the written walkthrough, which follows the game, and
 /// the video guide, which shows whatever address the reader set.
+@available(iOS 17.0, *)
 @MainActor @Observable
 public final class GuideModel: NSObject {
     public let kind: GuideKind
 
     public private(set) var isShown = false
+    /// True from the moment the reader asks for the guide until they hide it. On visionOS a window opens in
+    /// between (`isShown`); on iPhone and iPad the panel is part of the same view, so it is laid out on this.
+    public var isWanted: Bool { wantsShown }
     public private(set) var isMasterQuest = false
     public private(set) var follower = GuideFollower()
     public private(set) var isLoading = false
@@ -24,6 +28,9 @@ public final class GuideModel: NSObject {
 
     /// Asks the app to open or close the panel; set by `guidePanelHost`
     @ObservationIgnored var setWindow: ((Bool) -> Void)?
+    /// The controller sharing this guide's place with other devices, when sharing is set up; weak because it
+    /// already holds this model
+    @ObservationIgnored public weak var sync: GuideSyncController?
     @ObservationIgnored private let readGame: @MainActor () -> GameProgress?
     @ObservationIgnored private var ticker: Task<Void, Never>?
     @ObservationIgnored private var hold = HoldDetector()
@@ -33,7 +40,7 @@ public final class GuideModel: NSObject {
     @ObservationIgnored private var anchor = WindowAnchor()
     @ObservationIgnored private var latestWindowPoint: WindowAnchor.Point?
     @ObservationIgnored private var replaceTask: Task<Void, Never>?
-    @ObservationIgnored private var wantsShown = false
+    private var wantsShown = false
     @ObservationIgnored private var closingToMove = false
     @ObservationIgnored private var lastReplace: TimeInterval = 0
     @ObservationIgnored private var isActive = true
@@ -246,7 +253,7 @@ public final class GuideModel: NSObject {
     }
 
     /// Jumps the video to a time, in seconds from its start. It does not start playing by itself.
-    private func seek(to seconds: Int) {
+    func seek(to seconds: Int) {
         // The embed's player appears some time after the page finishes loading (the simulator takes
         // about 15 s), and only then loads the video; a time set before its metadata is in is lost,
         // and the player can reset it once more as it starts. So keep checking for up to two minutes:
@@ -380,12 +387,66 @@ public final class GuideModel: NSObject {
         }
     }
 
+    // MARK: Sharing the place between devices
+
+    /// Where the guide is right now, for sharing with another device: the written guide's page and scroll, or
+    /// the video's page and playback time. Nil fields when nothing is loaded yet.
+    func snapshot() async -> GuidePosition {
+        guard let url = webView.url else { return GuidePosition() }
+        switch kind {
+        case .walkthrough:
+            let scroll = await javaScriptNumber("window.scrollY") ?? 0
+            return GuidePosition(page: url.absoluteString, scroll: scroll, time: 0)
+        case .video:
+            let script = "(function () { var v = document.querySelector('video'); return v ? v.currentTime : null; })()"
+            let time = await javaScriptNumber(script) ?? 0
+            return GuidePosition(page: url.absoluteString, scroll: 0, time: Int(time))
+        }
+    }
+
+    /// Puts the guide where another device left it: opens its page and scrolls or seeks to its place. The
+    /// guide stops following the game, because the other device is now the one choosing.
+    func apply(_ position: GuidePosition) {
+        guard let page = position.page, let url = URL(string: page) else { return }
+        follower.readerWentElsewhere()
+        switch kind {
+        case .walkthrough:
+            if GuideSyncRule.samePage(url.absoluteString, webView.url?.absoluteString), !webView.isLoading {
+                webView.evaluateJavaScript("window.scrollTo(0, \(position.scroll))")
+            } else {
+                restoreScroll = position.scroll
+                load(url)
+            }
+        case .video:
+            UserDefaults.standard.set(position.time, forKey: kind.timeKey)
+            if GuideSyncRule.samePage(url.absoluteString, webView.url?.absoluteString), !webView.isLoading {
+                seek(to: position.time)
+            } else {
+                load(url)
+            }
+        }
+    }
+
+    /// Runs a script in the page and reads back a number; nil when the page has none (no video yet, no page yet)
+    private func javaScriptNumber(_ script: String) async -> Double? {
+        await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript(script) { value, _ in
+                if let number = value as? NSNumber {
+                    continuation.resume(returning: number.doubleValue)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
     private func pauseVideo() {
         guard kind == .video else { return }
         webView.evaluateJavaScript("document.querySelectorAll('video').forEach(v => v.pause())")
     }
 }
 
+@available(iOS 17.0, *)
 extension GuideModel: WKNavigationDelegate, WKUIDelegate {
     public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                         decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {

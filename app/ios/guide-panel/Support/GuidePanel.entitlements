@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The guide's shared place travels through iCloud's key-value store (NSUbiquitousKeyValueStore).
+	     Both apps of the team (Vision Pro and iPhone/iPad) name the same store, so they see each other's
+	     value. $(TeamIdentifierPrefix) is filled in by the provisioning profile when signing. -->
+	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
+	<string>$(TeamIdentifierPrefix)io.wonderandwander.ocarina</string>
+</dict>
+</plist>

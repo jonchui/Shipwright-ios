@@ -1,0 +1,67 @@
+Overlay patch 0079: THE GUIDE PANEL ON iPHONE AND iPAD, AND ITS SHARED PLACE BETWEEN DEVICES.
+
+WHAT. The guide panel (app/ios/guide-panel) is built into the iOS app too. Its Swift files
+(GuideBook, GuideSync, GuideModel, GuideSyncController, GuideUbiquitousStore, GuideIosView,
+GuideIosShell) join a new flag-clean Swift static library, sohiosshellswift, linked into soh
+with -force_load; GuideState.c joins the iOS soh target as it does on visionOS. SohIosShell.m
+calls SohGuideIos_Install when the touch overlay is in (see the app/ios changes), and the
+`guide` console command is no longer visionOS-only.
+
+The app target carries guide-panel/Support/GuidePanel.entitlements, which names the iCloud
+key-value store (NSUbiquitousKeyValueStore) the guide's shared place travels through; the
+visionOS target picks it up from the same property. Automatic signing fills in the team prefix.
+
+--- a/soh/CMakeLists.txt
++++ b/soh/CMakeLists.txt
+@@ -1056,8 +1056,51 @@
+ )
+ 
+ INSTALL(FILES ${CMAKE_CURRENT_BINARY_DIR}/soh.rpx ${CMAKE_CURRENT_BINARY_DIR}/soh.wuhb DESTINATION . COMPONENT ship)
+ 
+ endif()
++
++if(SOH_VISIONOS)
++    # Overlay 0079: the guide's shared place between devices joins the visionOS guide target too.
++    target_sources(sohvisionswift PRIVATE
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuideCore/GuideSync.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideSyncController.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideUbiquitousStore.swift")
++endif()
++
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND NOT SOH_VISIONOS AND NOT TARGET sohiosshellswift)
++    # Overlay 0079: the guide panel on iPhone and iPad (app/ios/guide-panel). The same guide sources as
++    # visionOS, plus the iOS overlay that hosts it over the game window, in its own flag-clean Swift
++    # target; GuideState.c reads the engine, so it joins soh.
++    enable_language(Swift)
++    add_library(sohiosshellswift STATIC
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuideCore/GuideBook.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuideCore/GuideSync.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideModel.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideSyncController.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideUbiquitousStore.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideIosView.swift"
++        "${SOH_IOS_SHELL_DIR}/guide-panel/Sources/GuidePanel/GuideIosShell.swift")
++    set_target_properties(sohiosshellswift PROPERTIES
++        XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
++        XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${SOH_IOS_SHELL_DIR}/SohIos-Bridging-Header.h")
++    target_sources(${PROJECT_NAME} PRIVATE "${SOH_IOS_SHELL_DIR}/guide-panel/Engine/GuideState.c")
++    target_link_libraries(${PROJECT_NAME} PRIVATE
++        "-Wl,-force_load,$<TARGET_FILE:sohiosshellswift>"
++        "-L$(SDKROOT)/usr/lib/swift"
++        "-L$(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME)"
++        "-framework WebKit" "-framework SwiftUI")
++    add_dependencies(${PROJECT_NAME} sohiosshellswift)
++endif()
++
++option(SOH_GUIDE_ICLOUD "Sign with the iCloud key-value store entitlement for guide sync" OFF)
++if((CMAKE_SYSTEM_NAME STREQUAL "iOS" OR SOH_VISIONOS) AND SOH_GUIDE_ICLOUD)
++    # Overlay 0079: the guide's shared place uses iCloud's key-value store; the entitlement names the store.
++    # Only when the team's App ID and provisioning profile carry the iCloud capability: automatic signing
++    # cannot add it headlessly, so builds default to no entitlement (sync stays local-only on device).
++    set_target_properties(${PROJECT_NAME} PROPERTIES
++        XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS "${SOH_IOS_SHELL_DIR}/guide-panel/Support/GuidePanel.entitlements")
++endif()
++
+ 
+ if(SOH_VISIONOS)
+     # Overlay 0077: the walkthrough panel (app/ios/guide-panel). Its Swift files
